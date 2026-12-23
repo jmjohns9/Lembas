@@ -14,7 +14,7 @@ data: array[640] of objects at .data
     customer.tier: str, 640/640, "free"×330, "team"×167, "pro"×143
     … +3 more fields: items, shipping.carrier, shipping.tracking
   rare fields: error.code (in 4 items, e.g. [37, 211, 402, 588]); error.message (in 4 items, e.g. [37, 211, 402, 588]); refund.amount_cents (in 1 items, e.g. [133]); refund.reason (in 1 items, e.g. [133])
-  items that look like errors or failures: 4 (indexes 37, 211, 402, 588)
+  items that look like errors or failures: 4 (3 distinct, indexes 37, 211, 402, 588)
     [37] id="ord_100037"; status="failed"; error.code="card_declined"; error.message="Payment failed: card declined"; created_at=…[+237 chars]
     [211] id="ord_100211"; status="failed"; error.code="fraud_check_timeout"; error.message="Payment failed: fraud check timeout";…[+330 chars]
 meta:

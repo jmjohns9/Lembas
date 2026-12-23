@@ -22,11 +22,12 @@ L20 2026-10-14 08:00:25,650 INFO  [http] GET /api/cart 200 150ms rid=64fabe66d7a
 L21 2026-10-14 08:00:27,000 INFO  [http] GET /api/orders 200 111ms rid=e60b02eb2fb4815a
 L22 2026-10-14 08:00:28,350 INFO  [http] GET /api/search 200 124ms rid=f422c8069a6a0668
 L23 2026-10-14 08:00:29,700 INFO  [scheduler] heartbeat ok workers=3 queue_depth=25
-L24 2026-10-14 08:00:31,050 DEBUG [cache] hit key=user:85471 ttl=58s
-L25 2026-10-14 08:00:32,400 INFO  [http] GET /health 200 26ms rid=f082fcc7ff55b6a3
-  … L26–L23983: 23,958 lines not shown
-L23984 2026-10-14 16:59:28,950 INFO  [scheduler] heartbeat ok workers=3 queue_depth=15
-L23985 2026-10-14 16:59:30,300 INFO  [scheduler] heartbeat ok workers=3 queue_depth=8
+  … L24–L23985: 23,962 lines not shown
+  lines among them that look like errors:
+  L15874 2026-10-14 13:57:08,550 ERROR [payment-worker-3] Unhandled exception while settling order 88412
+  L15875 Traceback (most recent call last):
+  L15880 KeyError: 'customer_id'
+  L15881 2026-10-14 13:57:09,900 ERROR [cache] redis.exceptions.ConnectionError: Error 111 connecting to 10.0.4.17:6379. Connection refused. [234× in total]
 L23986 2026-10-14 16:59:31,650 DEBUG [cache] hit key=user:14035 ttl=29s
 L23987 2026-10-14 16:59:33,000 INFO  [http] GET /api/users/me 200 55ms rid=81d7135fa007918b
 L23988 2026-10-14 16:59:34,350 INFO  [http] GET /health 200 166ms rid=7fd01018549930a8
