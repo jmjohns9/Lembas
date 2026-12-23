@@ -76,5 +76,23 @@ class I47_CarriageReturns(unittest.TestCase):
         self.assertEqual(squeeze.clean("10%\r50%\r100%\nnext"), "100%\nnext")
 
 
+class I48_HookRegexTime(unittest.TestCase):
+    hook = support.load_script("squeeze_hook_regressions_2", support.HOOK_PY)
+
+    def test_repeated_wrapper_words_do_not_hang_the_hook(self):
+        for command in ("git " * 3000 + "z", "sudo env " * 1500 + "z", "\n" * 20000 + "z",
+                        "A=1 " * 5000 + "z", "bash -c 'git " * 1000 + "z"):
+            code = (f"import sys; sys.path.insert(0, {os.path.dirname(support.HOOK_PY)!r}); import squeeze_hook; "
+                    "squeeze_hook.NARROWING.search(sys.stdin.read())")
+            self.assertLess(seconds(code, command), 3, command[:20])
+
+    def test_wrapped_queries_are_still_recognised(self):
+        for command in ("sudo env grep x f", "bash -c 'sudo grep x f'", "sudo bash -c \"cat f | head\"",
+                        "docker exec app sh -c 'tail -5 f'", "git -C repo grep x", "ssh host tail f"):
+            self.assertTrue(self.hook.NARROWING.search(command), command)
+        for command in ("git log", "sudo make", "bash -c 'npm test'", "cat more.log"):
+            self.assertFalse(self.hook.NARROWING.search(command), command)
+
+
 if __name__ == "__main__":
     unittest.main()
