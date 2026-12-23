@@ -262,7 +262,12 @@ def squeeze_log(text, budget):
     # Group error events (an error line plus its stack trace) and warnings by template.
     events = {}   # template -> dict(first=(start, end), count, last, sev)
     order = []
+    nested = set()   # keys of the errors inside a block that is shown
     event_lines = set()
+
+    def event_key(k):
+        return sev[k], _error_key(lines[k]) if sev[k] == 2 else template(lines[k])
+
     i = 0
     while i < n:
         if sev[i]:
@@ -271,7 +276,7 @@ def squeeze_log(text, budget):
                 while j < n and j - start < 60 and CONT.match(lines[j]):
                     j += 1
             event_lines.update(range(start, j))
-            key = (sev[i], _error_key(lines[i]) if sev[i] == 2 else template(lines[i]))
+            key = event_key(i)
             ev = events.get(key)
             if ev is None:
                 # Keep up to 3 lines before the first occurrence: they usually show what led to it.
@@ -281,9 +286,16 @@ def squeeze_log(text, budget):
                     pre -= 1
                 events[key] = {"first": (start, j - 1), "pre": pre, "count": 1, "last": start, "sev": sev[i]}
                 order.append(key)
+                nested.update(event_key(k) for k in range(start + 1, j) if sev[k])
             else:
                 ev["count"] += 1
                 ev["last"] = start
+                # Only the first block is shown, so an error this one adds needs an entry of its own.
+                for k in range(start + 1, j):
+                    sub = event_key(k) if sev[k] else None
+                    if sub and sub not in nested and sub not in events:
+                        events[sub] = {"first": (k, k), "pre": k, "count": 1, "last": k, "sev": sev[k]}
+                        order.append(sub)
             i = j
         else:
             i += 1

@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Regression tests for the second review: one class per finding, I-46 onward, in docs/CODE_REVIEW.md.
+
+Each test was seen to fail against the unfixed code. Run: python3 tests/test_regressions_2.py
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import unittest
+import zipfile
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import support  # noqa: E402
+import squeeze  # noqa: E402
+import ithildin  # noqa: E402
+
+FILL = [f"2026-01-01 00:00:{i % 60:02d} INFO tick {i}" for i in range(1500)]
+
+
+def view_of(lines, kind="auto", **kw):
+    text = lines if isinstance(lines, str) else "\n".join(lines)
+    return squeeze.squeeze(text, kind=kind, original_path="/x.log", **kw)[0]
+
+
+def doc_file(name, data):
+    path = support.tmp("regressions2", name)
+    with open(path, "wb") as fh:
+        fh.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+    return path
+
+
+def ith(*args):
+    """Run ithildin in-process; return what it printed, or its exit message."""
+    try:
+        return support.ithildin_out(*args)
+    except SystemExit as exc:
+        return str(exc.code)
+
+
+def seconds(code, data=""):
+    """How long a snippet takes in its own process, stopped at 10 s so slow code fails instead of hanging."""
+    start = time.time()
+    try:
+        subprocess.run([sys.executable, "-c", code], input=data.encode(), timeout=10, check=True)
+    except subprocess.TimeoutExpired:
+        return 99
+    return time.time() - start
+
+
+class I46_NestedErrors(unittest.TestCase):
+    def test_a_new_error_inside_a_repeated_block_is_shown(self):
+        view = view_of(FILL + ["ERROR build failed", "  error: missing alpha"] + FILL
+                       + ["ERROR build failed", "  error: missing beta"] + FILL)
+        self.assertIn("missing alpha", view)
+        self.assertIn("missing beta", view)
+
+    def test_a_block_that_repeats_exactly_is_still_shown_once(self):
+        block = ["ERROR build failed", "  error: missing alpha"]
+        view = view_of(FILL + block + FILL + block + FILL)
+        self.assertEqual(view.count("missing alpha"), 1)
+        self.assertIn("(1 distinct)", view)
+
+
+if __name__ == "__main__":
+    unittest.main()
