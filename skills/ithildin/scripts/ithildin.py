@@ -1098,11 +1098,10 @@ def resolve(doc, target):
     for h in doc.headings:
         if h["id"].lower() == t.lower().lstrip("§"):
             return h["line"], h["end"], _label(h)
-    for h in doc.headings:
-        if h["num"] == t.lstrip("§"):
-            return h["line"], h["end"], _label(h)
     low = t.lower()
-    hits = [h for h in doc.headings if low in h["title"].lower()]
+    # A number no section has as its id is one that several share (an annex that starts again from 1).
+    hits = ([h for h in doc.headings if h["num"] and h["num"] == t.lstrip("§")]
+            or [h for h in doc.headings if low in h["title"].lower()])
     if len(hits) == 1:
         h = hits[0]
         return h["line"], h["end"], _label(h)

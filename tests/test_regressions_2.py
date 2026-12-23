@@ -270,5 +270,15 @@ class I57_XmlEntities(unittest.TestCase):
             self.assertNotIn("ithildin map", message)
 
 
+class I58_RepeatedSectionNumber(unittest.TestCase):
+    def test_read_asks_which_one_instead_of_choosing(self):
+        path = doc_file("i58.md", "# Main\n## 1 Alpha\naa\n# Annex\n## 1 Beta\nbb\n")
+        message = ith("read", path, "1")
+        self.assertIn("S2 1 Alpha", message)
+        self.assertIn("S4 1 Beta", message)
+        self.assertNotIn("\naa", message)
+        self.assertIn("bb", ith("read", path, "S4"))
+
+
 if __name__ == "__main__":
     unittest.main()
