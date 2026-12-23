@@ -255,6 +255,20 @@ def _severity(line):
     return 0
 
 
+def clip_event(line, limit=MAX_LINE):
+    """clip() for an error or warning: when what makes it one lies past the limit, show that part too."""
+    if len(line) <= limit:
+        return line
+    m = ERR.search(line) or WARN.search(line)
+    if m is None or m.end() <= limit:
+        return clip(line, limit)
+    head = limit // 3
+    start = max(head, m.start() - 20)
+    end = start + limit - head
+    tail = f"…[+{len(line) - end} chars]" if end < len(line) else ""
+    return f"{line[:head]}…[{start - head} chars]…{line[start:end]}{tail}"
+
+
 def squeeze_log(text, budget):
     lines = text.split("\n")
     if lines and lines[-1] == "":
@@ -341,7 +355,7 @@ def squeeze_log(text, budget):
         for k in sorted(shown):
             if k > prev + 1:
                 out.append(f"  … L{prev + 2}–L{k}: {k - prev - 1} lines collapsed (see summary below)")
-            out.append(f"L{k + 1} {clip(lines[k])}")
+            out.append(f"L{k + 1} {clip_event(lines[k]) if sev[k] else clip(lines[k])}")
             if k in notes:
                 out.append(notes[k])
             prev = k

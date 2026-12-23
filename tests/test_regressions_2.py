@@ -134,5 +134,12 @@ class I51_LongMessagesAreNotMerged(unittest.TestCase):
             self.assertIn("beta", view)
 
 
+class I52_ErrorLateInALine(unittest.TestCase):
+    def test_the_error_is_shown_when_it_lies_past_the_clip(self):
+        view = view_of(FILL + ["2026-01-01 ctx " + "k=v " * 200 + "ERROR disk gone " + "k=v " * 200] + FILL)
+        self.assertIn("ERROR disk gone", view)
+        self.assertLess(max(map(len, view.split("\n")[1:])), 420)
+
+
 if __name__ == "__main__":
     unittest.main()
