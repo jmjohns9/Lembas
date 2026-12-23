@@ -266,6 +266,15 @@ def _severity(line):
     return 0
 
 
+def _distinct_errors(pairs):
+    """{key: [position of the first, count]} for the error lines among (position, line) pairs."""
+    found = {}
+    for k, line in pairs:
+        if _severity(line) == 2:
+            found.setdefault(_error_key(line), [k, 0])[1] += 1
+    return found
+
+
 def clip_event(line, limit=MAX_LINE):
     """clip() for an error or warning: when what makes it one lies past the limit, show that part too."""
     if len(line) <= limit:
@@ -411,6 +420,7 @@ def squeeze_log(text, budget):
 # --------------------------------------------------------------------------- JSON
 
 ERR_KEYS = {"error", "errors", "err", "exception", "failure", "fault", "stacktrace", "stack_trace"}
+TEXT_KEYS = {"log", "message", "msg", "line"}      # fields that hold a log line
 STATUS_KEYS = re.compile(r"(?i)^(status|state|result|level|severity|conclusion|outcome|health)$")
 CODE_KEYS = re.compile(r"(?i)^(status_?code|http_?status|code|status)$")
 BAD_VALUE = re.compile(r"(?i)\b(error|fail(ed|ure)?|fatal|critical|denied|timeout|timed.out|cancel(l)?ed|unhealthy|down)\b")
@@ -450,16 +460,31 @@ def _key_roles(key):
     return leaf.lower() in ERR_KEYS, bool(STATUS_KEYS.match(leaf)), bool(CODE_KEYS.match(leaf))
 
 
+@lru_cache(maxsize=4096)
+def _is_text_key(key):
+    return key.rsplit(".", 1)[-1].lower() in TEXT_KEYS
+
+
 def _is_bad_flat(flat):
+    has_status, texts = False, []
     for k, v in flat.items():
         is_err, is_status, is_code = _key_roles(k)
+        has_status = has_status or is_status
+        if isinstance(v, str) and _is_text_key(k):
+            texts.append(v)
         if is_err and v not in (None, "", [], {}, False, 0):
             return True
         if is_status and isinstance(v, str) and BAD_VALUE.search(v):
             return True
         if is_code and isinstance(v, int) and not isinstance(v, bool) and 400 <= v <= 599:
             return True
-    return False
+    # Container logs hold a whole log line in one field. A record that states its own level is taken at its word.
+    return not has_status and any(_severity(line) == 2 for v in texts for line in v.split("\n"))
+
+
+def _failure_kind(flat):
+    """What a failing item says went wrong, with numbers and ids left out, so repeats can be told from new failures."""
+    return tuple((k, _error_key(str(v))) for k, v in flat.items() if any(_key_roles(k)) or _is_text_key(k))
 
 
 def _bad_repr(item, limit):
@@ -533,18 +558,19 @@ def _array_facts(arr, cache):
     for both its fields and the failure check, and each field's values are gathered in one pass."""
     if id(arr) in cache:
         return cache[id(arr)]
-    flats, bad = [], []
+    flats, bad, kinds = [], [], {}
     for i, x in enumerate(arr):
         if isinstance(x, dict):
             flat = _flatten(x)
             flats.append(flat)
             if _is_bad_flat(flat):
                 bad.append(i)
+                kinds.setdefault(_failure_kind(flat), i)
     values = {}   # field -> its values, in item order; keys in order of first appearance
     for flat in flats:
         for k, v in flat.items():
             values.setdefault(k, []).append(v)
-    cache[id(arr)] = flats, values, bad
+    cache[id(arr)] = flats, values, bad, list(kinds.values())
     return cache[id(arr)]
 
 
@@ -593,8 +619,15 @@ def _render_array(arr, path, depth, L, out, ind, label, cache):
             out.append(f"{pad}{name}[{', '.join(_fmt(x, L['str']) for x in arr)}]")
         else:
             out.append(f"{pad}{name}array[{n}] at {path or '.'}: {_field_summary(arr, n, L['str'])}")
+            if id(arr) not in cache:
+                cache[id(arr)] = _distinct_errors((i, x) for i, x in enumerate(arr) if isinstance(x, str))
+            found = cache[id(arr)]
+            if found:
+                out.append(f"{pad}  strings that look like errors: {sum(c for _, c in found.values())} ({len(found)} distinct)")
+                for i, _ in list(found.values())[: L["bad"]]:
+                    out.append(f"{pad}  [{i}] {clip_event(arr[i], L['line'])}")
         return
-    flats, values, bad = _array_facts(arr, cache)
+    flats, values, bad, kinds = _array_facts(arr, cache)   # kinds: the first item of each distinct failure
     out.append(f"{pad}{name}array[{n}] of {'objects' if len(flats) == n else 'mixed'} at {path or '.'}")
     pad2 = pad + "  "
     if flats and depth < L["depth"] + 1:
@@ -624,8 +657,14 @@ def _render_array(arr, path, depth, L, out, ind, label, cache):
         out.append(f"{pad2}[0]:")
         _render_json(arr[0], f"{path}[0]", depth + 1, L, out, ind + 2, cache)
     if bad:
-        out.append(f"{pad2}items that look like errors or failures: {len(bad)} (indexes {', '.join(map(str, bad[:12]))}{'…' if len(bad) > 12 else ''})")
-        for i in bad[: L["bad"]]:
+        # One item of each distinct failure comes first, so a common failure cannot crowd out a rare one.
+        picked = kinds[: L["bad"]]
+        if len(picked) < L["bad"]:
+            seen = set(picked)
+            picked = sorted(picked + [i for i in bad[: 2 * L["bad"]] if i not in seen][: L["bad"] - len(picked)])
+        distinct = f"{len(kinds)} distinct, " if 1 < len(kinds) < len(bad) else ""
+        out.append(f"{pad2}items that look like errors or failures: {len(bad)} ({distinct}indexes {', '.join(map(str, bad[:12]))}{'…' if len(bad) > 12 else ''})")
+        for i in picked:
             out.append(f"{pad2}  [{i}] {_bad_repr(arr[i], L['line'])}")
     if n > 1 and L["samples"]:
         out.append(f"{pad2}[{n - 1}] {clip(json.dumps(arr[-1], ensure_ascii=False), L['line'])}")
@@ -837,6 +876,16 @@ def squeeze_csv(text, budget):
 def squeeze_text(text, budget):
     lines = text.split("\n")
     n = len(lines)
+    # The middle is left out, so list the errors in it: the first of each kind, in at most a third of the budget.
+    found = _distinct_errors(enumerate(lines))
+    listed, room = [], budget // 3
+    for k, count in found.values():
+        entry = f"L{k + 1} {clip_event(lines[k], 200)}" + (f" [{count}× in total]" if count > 1 else "")
+        room -= est_tokens(entry)
+        if room < 0:
+            break
+        listed.append((k, entry))
+    budget -= sum(est_tokens(e) for _, e in listed)
     head_n = max(20, budget // 20)
     tail_n = max(20, budget // 20)
     while head_n > 5 and est_tokens("\n".join(lines[:head_n] + lines[-tail_n:])) > budget:
@@ -844,6 +893,12 @@ def squeeze_text(text, budget):
     out = [f"L{k + 1} {clip(lines[k])}" for k in range(min(head_n, n))]
     if n > head_n + tail_n:
         out.append(f"  … L{head_n + 1}–L{n - tail_n}: {n - head_n - tail_n:,} lines not shown")
+        inside = [e for k, e in listed if head_n <= k < n - tail_n]
+        if inside:
+            out.append("  lines among them that look like errors:")
+            out += ["  " + e for e in inside]
+        if len(found) > len(listed):
+            out.append(f"  [{len(found) - len(listed)} more distinct error messages not shown]")
     out += [f"L{k + 1} {clip(lines[k])}" for k in range(max(head_n, n - tail_n), n)]
     return "\n".join(out), f"{n:,} lines, head and tail only"
 

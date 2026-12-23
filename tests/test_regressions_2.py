@@ -157,5 +157,38 @@ class I53_Utf16(unittest.TestCase):
             self.assertIn("Café", ith("read", doc_file(name, text.encode("utf-16")), "L1"))
 
 
+class I54_ErrorsOutsideLogs(unittest.TestCase):
+    def test_unrecognised_text(self):
+        import random
+        rnd = random.Random(1)
+        words = "alpha beta gamma delta eps zeta eta theta iota kappa".split()
+        lines = [" ".join(rnd.choices(words, k=rnd.randint(5, 15))) for _ in range(5000)]
+        lines[2500] = "ERROR hidden disk gone"
+        view, info = squeeze.squeeze("\n".join(lines), original_path="/x")
+        self.assertEqual(info["kind"], "text")
+        self.assertIn("L2501 ERROR hidden disk gone", view)
+        self.assertLessEqual(squeeze.est_tokens(view), squeeze.DEFAULT_BUDGET + 200)
+
+    def test_strings_in_a_json_array(self):
+        logs = [f"line {i} all is well" for i in range(1000)]
+        logs[500] = "ERROR disk corrupt"
+        view = view_of(json.dumps({"logs": logs}))
+        self.assertIn("[500]", view)
+        self.assertIn("ERROR disk corrupt", view)
+
+    def test_container_logs_keep_the_error_in_a_text_field(self):
+        recs = [{"log": f"INFO tick {i}", "stream": "stdout"} for i in range(1000)]
+        recs[500]["log"] = "ERROR disk corrupt"
+        view = view_of("\n".join(map(json.dumps, recs)))
+        self.assertIn("ERROR disk corrupt", view)
+
+    def test_a_rare_failure_is_not_crowded_out_by_a_common_one(self):
+        recs = [{"level": "error", "msg": f"db timeout after {i} ms", "n": i} for i in range(1000)]
+        recs[700]["msg"] = "disk corrupt"
+        view = view_of("\n".join(map(json.dumps, recs)))
+        self.assertIn("disk corrupt", view)
+        self.assertIn("2 distinct", view)
+
+
 if __name__ == "__main__":
     unittest.main()
