@@ -280,5 +280,18 @@ class I58_RepeatedSectionNumber(unittest.TestCase):
         self.assertIn("bb", ith("read", path, "S4"))
 
 
+class I59_CodeFences(unittest.TestCase):
+    def titles(self, text):
+        return [h["title"] for h in ithildin.load(doc_file("i59.md", text)).headings]
+
+    def test_a_fence_closes_only_on_its_own_kind_and_length(self):
+        self.assertEqual(self.titles("# A\n````\n```\n# code\n```\n# code\n````\n# B\n"), ["A", "B"])
+        self.assertEqual(self.titles("# A\n~~~\n```\n# code\n~~~\n# B\n"), ["A", "B"])
+        self.assertEqual(self.titles("# A\n```\n~~~\n# code\n```\n# B\n"), ["A", "B"])
+
+    def test_inline_code_on_its_own_line_does_not_open_a_fence(self):
+        self.assertEqual(self.titles("# A\n```npm test```\n# B\n"), ["A", "B"])
+
+
 if __name__ == "__main__":
     unittest.main()

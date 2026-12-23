@@ -504,7 +504,7 @@ def extract_pptx(path):
     return doc
 
 
-MD_FENCE = re.compile(r"^\s*(```|~~~)")
+MD_FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})\s*(.*)$")   # ```x``` on one line is inline code
 MD_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}")
 # A closing run of #s counts only after a space, so "C#" keeps its #.
 MD_HEADING = re.compile(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
@@ -529,7 +529,7 @@ def extract_markdown(path, text=None, kind="Markdown"):
     doc = Doc(path, kind)
     if text is None:
         text = _read_text(path)
-    fence = False
+    fence = ""            # the marker of the open code fence, if any
     pending = []          # rows of a Markdown table being read
 
     def flush_table():
@@ -541,8 +541,11 @@ def extract_markdown(path, text=None, kind="Markdown"):
 
     for raw in text.splitlines():
         line = raw.rstrip()
-        if MD_FENCE.match(line):
-            fence = not fence
+        m = MD_FENCE.match(line)
+        if m and not fence:
+            fence = m.group(1)
+        elif m and m.group(1).startswith(fence) and not m.group(2):   # same kind, at least as long, nothing after
+            fence = ""
         if not fence and line.lstrip().startswith("|") and line.rstrip().endswith("|"):
             pending.append(line)
             continue
