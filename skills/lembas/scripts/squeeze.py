@@ -205,7 +205,7 @@ ERR = re.compile(
     r"(?i)" + _ALONE_L + r"(error|errors|err|fatal|critical|crit|panic|panicked|exception|traceback|failed|failure|"
     r"denied|refused|segfault|segmentation fault|aborted|killed|oom|out of memory|unhandled|uncaught|"
     r"timed out|timeout)" + _ALONE_R +
-    r"|(?-i:[A-Za-z]+(?:Error|Exception))\b|\"\s5\d\d\s|\bHTTP/\d(?:\.\d)?\"?\s5\d\d\b"
+    r"|(?-i:[A-Za-z](?:Error|Exception))\b|\"\s5\d\d\s|\bHTTP/\d(?:\.\d)?\"?\s5\d\d\b"
 )
 WARN = re.compile(r"(?i)" + _ALONE_L + r"(warn|warning|warnings|deprecated|deprecation|retry|retrying)" + _ALONE_R +
                   r"|\"\s4\d\d\s")
@@ -222,7 +222,7 @@ CONT = re.compile(
 NORM = [
     (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?"), "<ts>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<id>"),
-    (re.compile(r"\b[a-z][\w+.-]*://\S+", re.I), "<url>"),
+    (re.compile(r"\b[a-z][\w+.-]{0,30}://\S+", re.I), "<url>"),   # bounded: * is quadratic on "a.a.a.a..."
     (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"), "<ip>"),
 ]
 _WORD = re.compile(r"^[A-Za-z_'\"()\[\]<>]+[:,;.]?$")

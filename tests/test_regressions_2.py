@@ -244,5 +244,18 @@ class I55_SavingIsAtomic(unittest.TestCase):
         json.loads(support.read(os.path.join(cache, names[0])))
 
 
+class I56_LongUnbrokenLines(unittest.TestCase):
+    def test_time_grows_in_line_with_length(self):
+        for unit in ("A", "a.", "a+", "-", "1", " ", "=", "/a", "x-"):
+            code = (f"import sys; sys.path.insert(0, {os.path.dirname(support.SQUEEZE_PY)!r}); import squeeze; "
+                    "l = sys.stdin.read(); squeeze._severity(l); squeeze.template(l); squeeze._error_key(l)")
+            self.assertLess(seconds(code, unit * (300000 // len(unit))), 3, repr(unit))
+
+    def test_class_names_and_urls_still_match(self):
+        self.assertEqual(squeeze._severity("java.lang.NullPointerException: x"), 2)
+        self.assertEqual(squeeze._severity("KeyError: x"), 2)
+        self.assertEqual(squeeze.template("get git+ssh://h/a?b=1 ok"), "get <url> ok")
+
+
 if __name__ == "__main__":
     unittest.main()
