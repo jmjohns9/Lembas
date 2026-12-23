@@ -333,8 +333,9 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 def _docx_text(el, notes=None):
-    """The text of `el`. `notes` maps note references to the marks to show for them; without it they are left out."""
-    out = []
+    """The text of `el`. `notes` maps note references to their marks, which go at the end: in place, "30 days[^1] of
+    receipt" could no longer be found as "30 days of receipt". Without `notes` they are left out."""
+    out, marks = [], []
     for node in el.iter():
         tag = node.tag
         if tag == W + "t" and node.text:
@@ -344,8 +345,10 @@ def _docx_text(el, notes=None):
         elif tag in (W + "br", W + "cr"):
             out.append(" ")
         elif notes and tag in _DOCX_NOTES:
-            out.append(notes.get((tag, node.get(W + "id")), ""))
-    return "".join(out)
+            marks.append(notes.get((tag, node.get(W + "id")), ""))
+        elif tag == W + "p":
+            out.append(" ")         # paragraphs in one cell or note are separate words
+    return "".join(out) + (" " + "".join(marks) if marks else "")
 
 
 # reference element -> (the part holding the notes, one note, heading, prefix of its marks)
@@ -576,6 +579,7 @@ def extract_markdown(path, text=None, kind="Markdown"):
     fence = ""            # the marker of the open code fence, if any
     pending = []          # rows of a Markdown table being read
     para = 0              # how many lines the paragraph being read has so far
+    above = ""            # the line before, with its indentation
     front_matter = False
 
     def flush_table():
@@ -593,13 +597,15 @@ def extract_markdown(path, text=None, kind="Markdown"):
             doc.add(line)
             continue
         m = MD_UNDERLINE.match(line)
-        if m and para == 1 and doc.lines and not fence and not front_matter and not MD_NOT_TITLE.match(doc.lines[-1][1]):
+        if m and para == 1 and doc.lines and not fence and not front_matter and not MD_NOT_TITLE.match(above):
             title = doc.lines[-1][1]
             n = SECTION_NUMBER.match(title)
             doc.headings.append({"line": len(doc.lines) - 1, "level": 1 if m.group(1)[0] == "=" else 2,
                                  "num": n.group(1) if n else "", "title": title})
+            doc.add(line)       # part of the exact text, though not of the section's gist
             para = 0
             continue
+        above = line
         para = para + 1 if line.strip() and not MD_FENCE.match(line) else 0
         m = MD_FENCE.match(line)
         if m and not fence:
@@ -814,7 +820,7 @@ def finish(doc):
                 break
         h["end"] = end                 # exclusive, includes subsections
         h["body_end"] = nxt_any        # exclusive, own text only
-        body = [t for _, t in doc.lines[h["line"] + 1:nxt_any] if not t.startswith("| ")]
+        body = [t for _, t in doc.lines[h["line"] + 1:nxt_any] if not t.startswith("| ") and not MD_UNDERLINE.match(t)]
         h["gist"] = _gist(" ".join(body))
         h["words"] = sum(words(t) for _, t in doc.lines[h["line"]:end])
     # PDF tables and figures are found by caption; DOCX and PPTX tables were read directly.

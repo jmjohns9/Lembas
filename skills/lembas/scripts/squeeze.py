@@ -65,6 +65,9 @@ def est_tokens(text):
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
 
+OVERWRITTEN = " \u240d "     # ␍ between the states of a line that was printed over
+
+
 def clean(text):
     """Remove terminal color codes, progress-bar redraws and a leading byte-order mark. Meaning is unchanged."""
     text = ANSI.sub("", text)
@@ -78,9 +81,11 @@ def clean(text):
             line = line.rstrip("\r")
             if "\r" in line:
                 # A progress bar redraws its line, so the last state is enough, but an error or warning
-                # printed in between was on screen too.
+                # printed in between was on screen too. States that differ only in numbers count as one.
                 *before, last = line.split("\r")
-                line = " | ".join(list(dict.fromkeys(p for p in before if _severity(p))) + [last])
+                kept = {_error_key(p): p for p in before if _severity(p)}
+                kept.pop(_error_key(last), None)
+                line = OVERWRITTEN.join(list(kept.values()) + [last])
             out.append(line)
         text = "\n".join(out)
     return text
@@ -219,6 +224,7 @@ GREP_WARN = "warn|deprecat|retry|\" 4.."
 NOT_ERR = re.compile(
     r"(?i)\b(0|no) (errors?|failures?|failed)\b|\berrors?\s*[=:]\s*0\b|\bfailed\s*[=:]\s*0\b|\bwithout errors?\b"
 )
+FRAME = re.compile(r"^\s+(?:at\s|File \")")
 CONT = re.compile(
     r"^(\s+at\s|\s+File \"|\s+\.\.\.\s*\d+ more|Caused by:|Traceback \(|\s{2,}\S|\t\S|"
     r"[A-Za-z_][\w.]*(Error|Exception)(:|$)|During handling|The above exception)"
@@ -261,6 +267,8 @@ def _error_key(line):
 
 
 def _severity(line):
+    if OVERWRITTEN in line:
+        return max(map(_severity, line.split(OVERWRITTEN)))
     if PYTEST_E.match(line):
         return 2
     if ERR.search(line) and not NOT_ERR.search(line):
@@ -283,6 +291,10 @@ def clip_event(line, limit=MAX_LINE):
     """clip() for an error or warning: when what makes it one lies past the limit, show that part too."""
     if len(line) <= limit:
         return line
+    if OVERWRITTEN in line:
+        *states, last = line.split(OVERWRITTEN)
+        more = [f"[{len(states) - 8} more errors on this line]"] if len(states) > 8 else []
+        return OVERWRITTEN.join([clip_event(s, limit) for s in states[:8]] + more + [clip_event(last, limit)])
     m = ERR.search(line) or WARN.search(line)
     if m is None or m.end() <= limit:
         return clip(line, limit)
@@ -308,6 +320,9 @@ def squeeze_log(text, budget):
     nested = set()   # keys of the errors inside a block that is shown
     event_lines = set()
 
+    def is_event(k):       # a stack frame inside a class called FooException is not an error of its own
+        return sev[k] and not FRAME.match(lines[k])
+
     def event_key(k):
         return sev[k], _error_key(lines[k]) if sev[k] == 2 else template(lines[k], None)
 
@@ -329,13 +344,13 @@ def squeeze_log(text, budget):
                     pre -= 1
                 events[key] = {"first": (start, j - 1), "pre": pre, "count": 1, "last": start, "sev": sev[i]}
                 order.append(key)
-                nested.update(event_key(k) for k in range(start + 1, j) if sev[k])
+                nested.update(event_key(k) for k in range(start + 1, j) if is_event(k))
             else:
                 ev["count"] += 1
                 ev["last"] = start
                 # Only the first block is shown, so an error this one adds needs an entry of its own.
                 for k in range(start + 1, j):
-                    sub = event_key(k) if sev[k] else None
+                    sub = event_key(k) if is_event(k) else None
                     if sub and sub not in nested and sub not in events:
                         events[sub] = {"first": (k, k), "pre": k, "count": 1, "last": k, "sev": sev[k]}
                         order.append(sub)
@@ -361,8 +376,18 @@ def squeeze_log(text, budget):
             span = list(range(s, e + 1))
             if len(span) > trace_cap:
                 keep_head = trace_cap // 2
+                middle = span[keep_head:-(trace_cap - keep_head)]
                 span = span[:keep_head] + span[-(trace_cap - keep_head):]
-                notes[span[keep_head - 1]] = f"      …[{e - s + 1 - trace_cap} trace lines omitted]"
+                # "Caused by: ..." often sits in the middle, and it is the line that matters most.
+                known = {event_key(k) for k in span}
+                causes = {}
+                for k in middle:
+                    if is_event(k) and event_key(k) not in known:
+                        causes.setdefault(event_key(k), k)
+                room = max(3, trace_cap // 3)
+                left = f", {len(causes) - room} of them distinct errors" if len(causes) > room else ""
+                notes[span[keep_head - 1]] = f"      …[{len(middle) - min(len(causes), room)} trace lines omitted{left}]"
+                span = sorted(span + list(causes.values())[:room])
             shown.update(span)
             if ev["count"] > 1:
                 notes[span[-1]] = (notes.get(span[-1], "") + "\n" if span[-1] in notes else "") + \
@@ -424,7 +449,7 @@ def squeeze_log(text, budget):
 # --------------------------------------------------------------------------- JSON
 
 ERR_KEYS = {"error", "errors", "err", "exception", "failure", "fault", "stacktrace", "stack_trace"}
-TEXT_KEYS = {"log", "message", "msg", "line"}      # fields that hold a log line
+TEXT_KEYS = {"log", "message", "msg", "line", "_unparsed_line"}      # fields that hold a log line
 STATUS_KEYS = re.compile(r"(?i)^(status|state|result|level|severity|conclusion|outcome|health)$")
 CODE_KEYS = re.compile(r"(?i)^(status_?code|http_?status|code|status)$")
 BAD_VALUE = re.compile(r"(?i)\b(error|fail(ed|ure)?|fatal|critical|denied|timeout|timed.out|cancel(l)?ed|unhealthy|down)\b")
@@ -470,10 +495,10 @@ def _is_text_key(key):
 
 
 def _is_bad_flat(flat):
-    has_status, texts = False, []
+    has_level, texts = False, []
     for k, v in flat.items():
         is_err, is_status, is_code = _key_roles(k)
-        has_status = has_status or is_status
+        has_level = has_level or (is_status and k.rsplit(".", 1)[-1].lower() in ("level", "severity"))
         if isinstance(v, str) and _is_text_key(k):
             texts.append(v)
         if is_err and v not in (None, "", [], {}, False, 0):
@@ -483,7 +508,7 @@ def _is_bad_flat(flat):
         if is_code and isinstance(v, int) and not isinstance(v, bool) and 400 <= v <= 599:
             return True
     # Container logs hold a whole log line in one field. A record that states its own level is taken at its word.
-    return not has_status and any(_severity(line) == 2 for v in texts for line in v.split("\n"))
+    return not has_level and any(_severity(line) == 2 for v in texts for line in v.split("\n"))
 
 
 def _failure_kind(flat):
@@ -1055,7 +1080,7 @@ def squeeze(text, name=None, kind="auto", budget=DEFAULT_BUDGET, threshold=DEFAU
                     try:
                         recs.append(json.loads(l))
                     except ValueError:
-                        recs.append({"_unparsed_line": l[:200]})
+                        recs.append({"_unparsed_line": clip_event(l, 200)})
             body, facts = squeeze_json(recs, budget, "jsonl")
         elif kind == "csv":
             body, facts = squeeze_csv(text, budget)

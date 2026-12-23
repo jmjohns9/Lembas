@@ -38,11 +38,12 @@ INLINE_LIMIT = 30000             # Claude Code shows Bash output up to about thi
 #
 # The name has to be in command position: at the start, after a pipe or another separator, or behind
 # a wrapper such as sudo. A file called more.log or a flag value like `-k tail` is not a query.
+_GAP = r"(?:[^\S\n]|\\\n)+"        # between words; a new line starts a new command unless it is escaped
 _WRAPPER = (r"(?:(?:sudo|time|timeout|command|nice|env|exec|nohup|watch|git|ssh|docker|kubectl|bash|sh|zsh)"
-            r"(?:\s+[^\s|;&'\"`]+)*?\s+")   # left open: the caller closes the group
+            r"(?:" + _GAP + r"[^\s|;&'\"`]+)*?" + _GAP)   # left open: the caller closes the group
 NARROWING = re.compile(
-    r"(?:^|[|;&(`{!\n]|\b(?:do|then|else|if|while|until)\s|-exec(?:dir)?\s)[^\S\n]*"  # where a command can start
-    r"(?:[A-Za-z_]\w*=\S*\s+)*"                                                  # VAR=value prefixes
+    r"(?:^|[|;&(`{!]|(?<!\\)\n|\b(?:do|then|else|if|while|until)\s|-exec(?:dir)?\s)[^\S\n]*"  # where a command can start
+    r"(?:[A-Za-z_]\w*=\S*" + _GAP + r")*"                                                  # VAR=value prefixes
     # Wrappers that run another command, with their unquoted arguments (`sudo -u app`, `ssh host`,
     # `git -C repo grep`), and a `-c "..."` script. Other quoted text is an argument, not a command.
     # A wrapper's arguments may themselves be wrappers (`sudo env grep`), so there is one wrapper outside

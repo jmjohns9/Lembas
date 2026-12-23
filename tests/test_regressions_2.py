@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Regression tests for the second review: one class per finding, I-46 onward, in docs/CODE_REVIEW.md.
 
-Each test was seen to fail against the unfixed code. Run: python3 tests/test_regressions_2.py
+Each class holds at least one test that was seen to fail against the unfixed code; the others guard
+behaviour the fix had to keep. Run: python3 tests/test_regressions_2.py
 """
 import json
 import os
@@ -70,6 +71,7 @@ class I47_CarriageReturns(unittest.TestCase):
         view = view_of(FILL + ["ERROR disk gone\rprogress 99%\rprogress 100%"] + FILL)
         self.assertIn("ERROR disk gone", view)
         self.assertNotIn("99%", view)
+        self.assertIn("progress 100%", view)
 
     def test_a_file_with_only_carriage_returns_keeps_its_lines(self):
         self.assertEqual(squeeze.clean("a\rb\rc"), "a\nb\nc")
@@ -376,7 +378,7 @@ class WordNotes(unittest.TestCase):
 
     def test_notes_are_numbered_as_word_shows_them_and_can_be_found(self):
         lines = [t for _, t in ithildin.load(self.docx()).lines]
-        self.assertEqual(lines, ["Hours", "Open daily[^1].", "Open daily[^2].", "Open daily[^e1].", "Footnotes",
+        self.assertEqual(lines, ["Hours", "Open daily. [^1]", "Open daily. [^2]", "Open daily. [^e1]", "Footnotes",
                                  "[^1]: except on Sundays", "[^2]: except holidays", "Endnotes", "[^e1]: see annex"])
         self.assertIn("1 hits", ith("find", self.docx(), "Sundays"))
 
@@ -388,12 +390,91 @@ class UnderlinedHeadings(unittest.TestCase):
     def test_setext_headings_are_part_of_the_outline(self):
         doc = ithildin.load(doc_file("setext.md", "Title\n=====\ntext\n\n1.2 Part\n--------\nmore\n"))
         self.assertEqual([(h["title"], h["level"], h["num"]) for h in doc.headings], [("Title", 1, ""), ("1.2 Part", 2, "1.2")])
-        self.assertEqual([t for _, t in doc.lines], ["Title", "text", "1.2 Part", "more"])
+        self.assertEqual(doc.headings[0]["gist"], "text")
+        self.assertEqual([t for _, t in doc.lines], ["Title", "=====", "text", "1.2 Part", "--------", "more"])
 
     def test_rules_front_matter_lists_and_code_are_not_headings(self):
         for text in ("---\ntitle: x\n---\nbody\n", "- item\n---\n", "para one\npara two\n---\n", "text\n\n---\n",
                      "```\ncode\n----\n```\n", "| a |\n---\n", "> quote\n---\n", "text\n--\n"):
             self.assertEqual(ithildin.extract_markdown(doc_file("s2.md", text)).headings, [], text)
+
+
+class ReviewFollowUps(unittest.TestCase):
+    """Problems an independent review found in the first version of the fixes above."""
+
+    def test_a_progress_bar_with_a_failure_count_ends_on_its_final_state(self):
+        bar = "\r".join(f"[{i}/200] running, 2 failed" for i in range(1, 201)) + "\rDone: 200 run, 198 passed"
+        view = view_of(FILL + [bar] + FILL)
+        self.assertIn("Done: 200 run", view)
+        self.assertEqual(view.count("running, 2 failed"), 1)
+        self.assertLess(len(squeeze.clean(bar + "\nnext")), 100)
+
+    def test_every_error_overwritten_on_one_line_is_shown_or_counted(self):
+        line = "\r".join(f"ERROR {name} " + name * 30 for name in ("alpha", "beta", "gamma", "delta")) + "\rok, 0 failed"
+        view = view_of(FILL + [line] + FILL)
+        for name in ("alpha", "beta", "gamma", "delta", "ok, 0 failed"):
+            self.assertIn(name, view)
+        letters = "abcdefghijklmnopqrst"
+        view = view_of(FILL + ["\r".join(f"ERROR {a} {'x' * 300}" for a in letters) + "\rok"] + FILL)
+        self.assertIn("more errors on this line", view)
+
+    def test_the_cause_in_the_middle_of_a_long_trace_is_shown(self):
+        trace = (["ERROR Servlet failed", "javax.servlet.ServletException: wrapper"]
+                 + [f"    at org.app.Filter{i}.run(Filter.java:{i})" for i in range(18)]
+                 + ["Caused by: java.sql.SQLException: password expired"]
+                 + [f"    at org.db.Pool{i}.get(Pool.java:{i})" for i in range(22)])
+        for budget in (1500, 300):
+            self.assertIn("password expired", view_of(FILL + trace + FILL, budget=budget))
+        other = [l.replace("password expired", "disk full") for l in trace]
+        view = view_of(FILL + trace + FILL + other + FILL)
+        self.assertIn("password expired", view)
+        self.assertIn("disk full", view)
+
+    def test_a_stack_frame_named_after_an_exception_is_not_an_error_of_its_own(self):
+        def block(frame):
+            return ["ERROR job failed", "java.lang.IllegalStateException: x", f"    at org.app.{frame}Exception.<init>(E.java:1)"]
+        self.assertIn("(1 distinct)", view_of(FILL + block("Foo") + FILL + block("Bar") + FILL))
+
+    def test_errors_in_unparsed_lines_and_in_records_with_a_status(self):
+        recs = [json.dumps({"log": f"INFO tick {i}", "stream": "stdout", "status": "running"}) for i in range(1000)]
+        self.assertIn("disk corrupt", view_of(recs[:500] + ["ERROR: disk corrupt, aborting"] + recs[500:], "jsonl"))
+        bad = json.dumps({"log": "ERROR disk corrupt", "stream": "stdout", "status": "running"})
+        self.assertIn("disk corrupt", view_of(recs[:500] + [bad] + recs[500:]))
+        info = [json.dumps({"level": "info", "msg": f"error budget is {i}"}) for i in range(1000)]
+        self.assertNotIn("look like errors", view_of(info))
+
+    def test_note_marks_do_not_break_up_the_text_they_belong_to(self):
+        path = support.tmp("regressions2", "marks.docx")
+
+        def split(before, after):
+            return (f'<w:p><w:r><w:t xml:space="preserve">{before}</w:t><w:footnoteReference w:id="1"/>'
+                    f'<w:t xml:space="preserve">{after}</w:t></w:r></w:p>')
+        support.make_docx(path, split("within 30 days", " of receipt") + "<w:tbl><w:tr><w:tc>" + split("100", " USD")
+                          + "</w:tc><w:tc>" + support.w_p("one") + support.w_p("two") + "</w:tc></w:tr></w:tbl>")
+        with zipfile.ZipFile(path, "a") as z:
+            z.writestr("word/footnotes.xml", f'<w:footnotes xmlns:w="{support.W_NS}"><w:footnote w:id="1">'
+                       + support.w_p("Business days.") + support.w_p("Second.") + "</w:footnote></w:footnotes>")
+        self.assertEqual([t for _, t in ithildin.load(path).lines],
+                         ["within 30 days of receipt [^1]", "| 100 USD [^1] | one two |", "Footnotes", "[^1]: Business days. Second."])
+
+    def test_text_files_and_indented_code_keep_their_underlines(self):
+        text = "REPORT\n======\n\nName  Qty\n---------\nfoo 1\n"
+        self.assertEqual([t for _, t in ithildin.load(doc_file("u.txt", text)).lines],
+                         ["REPORT", "======", "Name Qty", "---------", "foo 1"])
+        self.assertEqual(ithildin.load(doc_file("u.md", "Intro\n\n    code here\n---\nafter\n")).headings, [])
+
+    def test_a_long_script_does_not_slow_the_hook(self):
+        code = (f"import sys; sys.path.insert(0, {os.path.dirname(support.HOOK_PY)!r}); import squeeze_hook; "
+                "squeeze_hook.NARROWING.search(sys.stdin.read())")
+        for line in ("git add x\n", "A=1\n", "sudo make y \\\n"):
+            self.assertLess(seconds(code, line * 8000), 3, line)
+
+    def test_a_cache_that_cannot_be_written_does_not_stop_the_answer(self):
+        cache = os.path.dirname(support.tmp("full", "x"))
+        with mock.patch.dict(os.environ, ITHILDIN_CACHE=cache), \
+                mock.patch.object(ithildin.os, "replace", side_effect=OSError("disk full")):
+            self.assertEqual(len(ithildin.load(doc_file("full.md", "# A\ntext\n")).headings), 1)
+        self.assertEqual(os.listdir(cache), [])
 
 
 if __name__ == "__main__":
