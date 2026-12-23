@@ -87,7 +87,8 @@ class Doc:
 
 
 def _run(cmd, timeout=180):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    # pdftotext and pandoc write UTF-8. Without naming it, Python would use the system code page on Windows.
+    return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def _pdf_reader(path):
@@ -637,7 +638,10 @@ def extract_html(path):
 def extract_with_pandoc(path):
     # --sandbox stops pandoc following include directives (.. include::, \input, #+INCLUDE) and fetching
     # images, so a document cannot pull other files from this computer into what Claude reads.
-    r = _run(["pandoc", "--sandbox", os.path.abspath(path), "-t", "gfm", "--wrap=none"])
+    try:
+        r = _run(["pandoc", "--sandbox", os.path.abspath(path), "-t", "gfm", "--wrap=none"])
+    except subprocess.TimeoutExpired as exc:
+        sys.exit(f"ithildin: pandoc did not finish reading {path} in {exc.timeout:.0f} seconds. Convert it to PDF, DOCX or Markdown.")
     if r.returncode != 0 and "sandbox" in r.stderr.lower():
         sys.exit("ithildin: the installed pandoc is too old to read files safely: it has no --sandbox option, "
                  "added in pandoc 2.15. Upgrade pandoc, or convert the file to PDF, DOCX or Markdown.")

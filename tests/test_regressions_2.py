@@ -339,5 +339,24 @@ class I62_HintFindsHiddenErrors(unittest.TestCase):
         self.assertEqual(self.grep(view, "more distinct warning", warnings), warnings)
 
 
+class I63_ConverterOutput(unittest.TestCase):
+    def test_output_is_utf8_whatever_the_system_encoding(self):
+        code = "import sys; sys.stdout.buffer.write('Caf\\u00e9 \\u2013'.encode('utf-8'))"
+        real = subprocess.run
+
+        def system_encoding(cmd, **kw):     # what subprocess does on a Windows machine when no encoding is given
+            if kw.get("text") and not kw.get("encoding"):
+                kw["encoding"] = "cp1252"
+            return real(cmd, **kw)
+        with mock.patch.object(ithildin.subprocess, "run", system_encoding):
+            self.assertEqual(ithildin._run([sys.executable, "-c", code]).stdout, "Café –")
+
+    def test_a_pandoc_that_hangs_gives_a_message(self):
+        with mock.patch.object(ithildin.subprocess, "run", side_effect=subprocess.TimeoutExpired("pandoc", 180)):
+            with self.assertRaises(SystemExit) as caught:
+                ithildin.extract_with_pandoc("x.rst")
+        self.assertIn("pandoc", str(caught.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()
