@@ -306,5 +306,14 @@ class I60_HtmlText(unittest.TestCase):
         self.assertIn("# of units", [t for _, t in doc.lines])
 
 
+class I61_CsvRowNumbers(unittest.TestCase):
+    def test_a_row_is_numbered_by_the_line_it_starts_on(self):
+        text = "id,note\n" + "".join(f'{i},"a\nb{i}"\n' for i in range(3000))
+        view = view_of(text, "csv")
+        self.assertIn("L2 0,", view)
+        self.assertIn("L4 1,", view)
+        self.assertIn("L6000 2999,", view)
+
+
 if __name__ == "__main__":
     unittest.main()

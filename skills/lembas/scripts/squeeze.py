@@ -807,10 +807,12 @@ def squeeze_csv(text, budget):
     delim = _csv_shape(lines) or ","
     reader = csv.reader(io.StringIO(text), delimiter=delim)
     rows, line_nos = [], []
+    start = 1       # the line the next row starts on; line_num is the one the last row ended on
     for row in reader:
         if row:
             rows.append(row)
-            line_nos.append(reader.line_num)
+            line_nos.append(start)
+        start = reader.line_num + 1
     if len(rows) < 2:
         raise ValueError("not enough rows")
     try:
