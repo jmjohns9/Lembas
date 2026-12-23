@@ -212,6 +212,10 @@ WARN = re.compile(r"(?i)" + _ALONE_L + r"(warn|warning|warnings|deprecated|depre
 # UserWarning, ResourceWarning: named like FooError above. A separate pattern, tried only on lines that
 # contain "Warning": inside WARN it was tried at every position of every line, 9% of a log's squeeze time.
 WARNING_CLASS = re.compile(r"[A-Za-z]Warning\b")
+# The same words as ERR and WARN, looser and shorter, for the command a summary prints when it leaves some out.
+GREP_ERR = ("err|fatal|crit|panic|exception|traceback|fail|denied|refused|seg.*fault|abort|killed|oom|"
+            "out of memory|unhandled|uncaught|time(d )?out|^E  |\" 5..|HTTP/[0-9.]+\"? 5")
+GREP_WARN = "warn|deprecat|retry|\" 4.."
 NOT_ERR = re.compile(
     r"(?i)\b(0|no) (errors?|failures?|failed)\b|\berrors?\s*[=:]\s*0\b|\bfailed\s*[=:]\s*0\b|\bwithout errors?\b"
 )
@@ -366,9 +370,9 @@ def squeeze_log(text, budget):
         hidden_err = len(errs) - min(len(errs), max_err)
         hidden_warn = len(warns) - min(len(warns), max_warn)
         if hidden_err:
-            extra.append(f"[{hidden_err} more distinct error messages not shown: grep -n -i -E 'error|exception|fail' the original]")
+            extra.append(f"[{hidden_err} more distinct error messages not shown: grep -n -i -E '{GREP_ERR}' the original]")
         if hidden_warn:
-            extra.append(f"[{hidden_warn} more distinct warnings not shown]")
+            extra.append(f"[{hidden_warn} more distinct warnings not shown: grep -n -i -E '{GREP_WARN}' the original]")
 
         out = []
         prev = -1

@@ -315,5 +315,29 @@ class I61_CsvRowNumbers(unittest.TestCase):
         self.assertIn("L6000 2999,", view)
 
 
+class I62_HintFindsHiddenErrors(unittest.TestCase):
+    LINES = ["FATAL x", "err: x", "critical x", "kernel panic x", "NullPointerException x", "Traceback x", "failed x",
+             "failure x", "permission denied", "connection refused", "segfault", "Segmentation fault", "aborted", "killed",
+             "OOM", "out of memory", "unhandled x", "uncaught x", "timed out", "timeout", '"GET /" 503 12', "HTTP/1.1 502 Bad",
+             "E   assert x"]
+
+    def grep(self, view, marker, lines):
+        hint = next(l for l in view.split("\n") if marker in l)
+        pattern = hint.split("-E '")[1].split("'")[0]
+        r = subprocess.run(["grep", "-i", "-E", pattern], input="\n".join(lines).encode(), stdout=subprocess.PIPE)
+        return r.stdout.decode().splitlines()
+
+    @unittest.skipIf(os.name == "nt", "needs grep")
+    def test_the_printed_grep_finds_every_kind_of_error_and_warning(self):
+        for line in self.LINES:
+            self.assertEqual(squeeze._severity(line), 2, line)
+        names = [a + b for a in "abcdefghijkl" for b in "abcdefghijkl"]
+        view = view_of(FILL + [f"FATAL {n} broke" for n in names] + FILL)
+        self.assertEqual(self.grep(view, "more distinct error", self.LINES), self.LINES)
+        warnings = ["WARN x", "deprecated x", "retrying x", '"GET /" 404 12', "UserWarning: x"]
+        view = view_of(FILL + [f"WARN {n} odd" for n in names] + FILL)
+        self.assertEqual(self.grep(view, "more distinct warning", warnings), warnings)
+
+
 if __name__ == "__main__":
     unittest.main()
