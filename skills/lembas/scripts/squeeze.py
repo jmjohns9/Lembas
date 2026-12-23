@@ -508,7 +508,11 @@ def _is_bad_flat(flat):
         if is_code and isinstance(v, int) and not isinstance(v, bool) and 400 <= v <= 599:
             return True
     # Container logs hold a whole log line in one field. A record that states its own level is taken at its word.
-    return not has_level and any(_severity(line) == 2 for v in texts for line in v.split("\n"))
+    if has_level:
+        return False
+    # One search over the whole text rules most records out, before the slower check line by line.
+    return any(_severity(line) == 2 for v in texts if ERR.search(v) or v.startswith("E  ") or "\nE  " in v
+               for line in v.split("\n"))
 
 
 def _failure_kind(flat):
