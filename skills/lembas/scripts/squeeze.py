@@ -218,7 +218,7 @@ _WORD = re.compile(r"^[A-Za-z_'\"()\[\]<>]+[:,;.]?$")
 _VAR = re.compile(r"[\d@%=]")  # tokens with digits, @, % or = vary between lines; routes like /api/cart don't
 
 
-def template(line):
+def template(line, limit=160):
     """Reduce a log line to its pattern: variable tokens (numbers, paths, ids, k=v values) become <*>."""
     for rx, rep in NORM:
         line = rx.sub(rep, line)
@@ -232,7 +232,7 @@ def template(line):
             continue
         else:
             out.append("<*>")
-    return " ".join(out)[:160]
+    return " ".join(out)[:limit]
 
 
 PYTEST_E = re.compile(r"^E\s{2,}\S")
@@ -242,7 +242,7 @@ def _error_key(line):
     """Grouping key for error lines: keep file paths and words, vary only numbers and ids."""
     for rx, rep in NORM:
         line = rx.sub(rep, line)
-    return re.sub(r"\d+", "<n>", line).strip()[:200]
+    return re.sub(r"\d+", "<n>", line).strip()
 
 
 def _severity(line):
@@ -271,7 +271,7 @@ def squeeze_log(text, budget):
     event_lines = set()
 
     def event_key(k):
-        return sev[k], _error_key(lines[k]) if sev[k] == 2 else template(lines[k])
+        return sev[k], _error_key(lines[k]) if sev[k] == 2 else template(lines[k], None)
 
     i = 0
     while i < n:

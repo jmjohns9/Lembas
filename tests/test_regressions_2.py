@@ -125,5 +125,14 @@ class I50_FindShowsTheMatch(unittest.TestCase):
         self.assertIn("…", ith("find", path, "needle").split("hits)")[-1])
 
 
+class I51_LongMessagesAreNotMerged(unittest.TestCase):
+    def test_errors_and_warnings_that_differ_late_stay_distinct(self):
+        for level in ("ERROR", "WARN"):
+            prefix = f"{level} " + "very/long/prefix/" * 14
+            view = view_of(FILL + [prefix + "alpha", "x", prefix + "beta"] + FILL)
+            self.assertIn("alpha", view)
+            self.assertIn("beta", view)
+
+
 if __name__ == "__main__":
     unittest.main()
