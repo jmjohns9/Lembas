@@ -375,13 +375,22 @@ def _zip_read(z, name):
     return z.read(name)
 
 
+def _zip_xml(z, name):
+    """A part parsed as XML. Office programs never write a document type declaration; a file that has one can
+    define entities that expand far past the limits _zip_read checks, so it is refused."""
+    data = _zip_read(z, name)
+    if b"<!DOCTYPE" in data or b"<!DOCTYPE" in data.replace(b"\x00", b""):     # the second for UTF-16
+        raise ValueError(f"{name} declares XML entities, which Word and PowerPoint never write")
+    return ET.fromstring(data)
+
+
 def extract_docx(path):
     doc = Doc(path, "Word document")
     with zipfile.ZipFile(path) as z:
-        body = ET.fromstring(_zip_read(z, "word/document.xml")).find(W + "body")
+        body = _zip_xml(z, "word/document.xml").find(W + "body")
         styles = {}
         if "word/styles.xml" in z.namelist():
-            for st in ET.fromstring(_zip_read(z, "word/styles.xml")).iter(W + "style"):
+            for st in _zip_xml(z, "word/styles.xml").iter(W + "style"):
                 sid = st.get(W + "styleId")
                 name = st.find(W + "name")
                 lvl = st.find(f"{W}pPr/{W}outlineLvl")
@@ -453,8 +462,8 @@ def _slide_order(z, names):
     """
     by_number = sorted(names, key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1]).group(1)))
     try:
-        rels = ET.fromstring(_zip_read(z, "ppt/_rels/presentation.xml.rels"))
-        listed = ET.fromstring(_zip_read(z, "ppt/presentation.xml")).iter(PML + "sldId")
+        rels = _zip_xml(z, "ppt/_rels/presentation.xml.rels")
+        listed = _zip_xml(z, "ppt/presentation.xml").iter(PML + "sldId")
     except (KeyError, ET.ParseError):
         return by_number
     targets = {r.get("Id"): r.get("Target") or "" for r in rels}
@@ -472,7 +481,7 @@ def extract_pptx(path):
     with zipfile.ZipFile(path) as z:
         names = _slide_order(z, [n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)])
         for i, name in enumerate(names, 1):
-            root = ET.fromstring(_zip_read(z, name))
+            root = _zip_xml(z, name)
             title_done = False
             for sp in root.iter("{http://schemas.openxmlformats.org/presentationml/2006/main}sp"):
                 is_title = any(ph.get("type") in ("title", "ctrTitle")

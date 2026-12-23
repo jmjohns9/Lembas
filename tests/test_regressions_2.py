@@ -257,5 +257,18 @@ class I56_LongUnbrokenLines(unittest.TestCase):
         self.assertEqual(squeeze.template("get git+ssh://h/a?b=1 ok"), "get <url> ok")
 
 
+class I57_XmlEntities(unittest.TestCase):
+    def test_office_files_that_declare_entities_are_refused(self):
+        dtd = '<!DOCTYPE x [<!ENTITY a "%s">]>' % ("A" * 100)
+        for encoding in ("utf-8", "utf-16"):
+            path = support.tmp("regressions2", "i57.docx")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("word/document.xml", (dtd + f'<w:document xmlns:w="{support.W_NS}"><w:body><w:p><w:r><w:t>'
+                                                 "&a;</w:t></w:r></w:p></w:body></w:document>").encode(encoding))
+            message = ith("map", path)
+            self.assertIn("entities", message)
+            self.assertNotIn("ithildin map", message)
+
+
 if __name__ == "__main__":
     unittest.main()
