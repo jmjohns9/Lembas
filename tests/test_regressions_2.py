@@ -293,5 +293,18 @@ class I59_CodeFences(unittest.TestCase):
         self.assertEqual(self.titles("# A\n```npm test```\n# B\n"), ["A", "B"])
 
 
+class I60_HtmlText(unittest.TestCase):
+    def test_preformatted_text_keeps_its_lines_and_indentation(self):
+        path = doc_file("i60.html", "<h1>A</h1><pre><code>def f():\n    return <b>1</b>\n# note\n</code></pre><p>after  it</p>")
+        doc = ithildin.load(path)
+        self.assertEqual([t for _, t in doc.lines], ["A", "def f():", "    return 1", "# note", "after it"])
+        self.assertEqual([h["title"] for h in doc.headings], ["A"])
+
+    def test_a_paragraph_that_looks_like_markdown_is_text(self):
+        doc = ithildin.load(doc_file("i60b.html", "<h2>2.1 Scope</h2><p># of units</p><p>```</p><h2>B</h2>"))
+        self.assertEqual([(h["title"], h["level"], h["num"]) for h in doc.headings], [("2.1 Scope", 2, "2.1"), ("B", 2, "")])
+        self.assertIn("# of units", [t for _, t in doc.lines])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -579,13 +579,17 @@ class _HTMLText(html.parser.HTMLParser):
         self.out = []
         self.buf = []
         self.skip = 0
+        self.pre = 0
         self.head = None
 
     def flush(self):
-        text = norm("".join(self.buf))
-        if text:
-            self.out.append(("#" * self.head + " " + text) if self.head else text)
+        """Add the text gathered so far to `out` as (heading level or None, line)."""
+        text = "".join(self.buf)
         self.buf = []
+        if self.pre and not self.head:
+            self.out += [(None, l.rstrip()) for l in text.splitlines() if l.strip()]
+        elif norm(text):
+            self.out.append((self.head, norm(text)))
 
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
@@ -596,6 +600,8 @@ class _HTMLText(html.parser.HTMLParser):
         if tag in self.BLOCK:
             self.flush()
             self.head = int(tag[1]) if re.match(r"h[1-6]$", tag) else None
+        if tag == "pre":
+            self.pre += 1
         if tag in ("td", "th"):
             self.buf.append(" | ")
 
@@ -605,6 +611,8 @@ class _HTMLText(html.parser.HTMLParser):
         if tag in self.BLOCK and tag != "br":
             self.flush()
             self.head = None
+        if tag == "pre" and self.pre:
+            self.pre -= 1
 
     def handle_data(self, data):
         if not self.skip:
@@ -615,7 +623,15 @@ def extract_html(path):
     p = _HTMLText()
     p.feed(_read_text(path))
     p.flush()
-    return extract_markdown(path, "\n".join(p.out), "HTML page")
+    doc = Doc(path, "HTML page")
+    for level, text in p.out:
+        if level:
+            n = SECTION_NUMBER.match(text)
+            doc.headings.append({"line": len(doc.lines), "level": level, "num": n.group(1) if n else "", "title": text})
+        doc.add(text)
+    if doc.headings:
+        doc.outline_source = "HTML headings"
+    return doc
 
 
 def extract_with_pandoc(path):
