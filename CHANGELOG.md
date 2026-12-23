@@ -2,6 +2,39 @@
 
 All notable changes to Lembas are listed here. Versions follow [Semantic Versioning](https://semver.org). Reduction figures are the average token cut against the same prompts answered without Lembas.
 
+## [Unreleased]
+
+A second full review of the code. Each fix has a test in `tests/test_regressions_2.py`; the I-numbers are explained in [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md#second-review).
+
+### Added
+- **Ithildin reads Word footnotes and endnotes.** They follow the text under "Footnotes" and "Endnotes", with a mark such as `[^1]` after the paragraph or cell that refers to each one. Before, a condition stated only in a footnote was never found.
+- **Ithildin recognises underlined Markdown headings** (`Title` over `===` or `---`).
+
+### Fixed: squeeze.py and the hook
+- **Errors left out without a word.** An error is now shown when it is new inside an otherwise repeated error block (I-46), overwritten by a progress bar (I-47), in the middle of a long stack trace, different from another only after 200 characters (I-51), past character 300 of its line (I-52), or inside plain text, a JSON array of strings or the text field of a container log (I-54). In JSON, a frequent failure no longer crowds out a rare one.
+- **The hook could hang** on commands that repeat words such as `git` or `sudo` (I-48). Long unbroken lines no longer slow `squeeze.py` down (I-56).
+- **UTF-16 and UTF-32 files**, which PowerShell's `>` writes, are read correctly in both tools (I-53).
+- **Several processes saving the same output at once** all get a summary, and a full disk can't leave half a copy that looks whole (I-55).
+- CSV rows that contain line breaks are numbered by their first line (I-61), and the command printed for hidden errors finds every kind of error `squeeze.py` counts (I-62).
+
+### Fixed: Ithildin
+- **`find` shows the match** in a long line instead of the line's first 240 characters (I-50).
+- **`read` shows part of a line longer than `--max-tokens`** and says how to get the rest. Before, it printed nothing and said to run the same command again (I-49).
+- `read` says so when other sections share the number asked for (I-58).
+- Code blocks fenced with four or more characters no longer end early and turn comments into headings (I-59). HTML `<pre>` blocks keep their lines and indentation (I-60).
+- Text from `pdftotext` and `pandoc` is read as UTF-8 on every system, and a `pandoc` that hangs gives a message (I-63).
+
+### Security
+- **Word and PowerPoint files that declare XML entities are refused.** On older Python versions they could expand far past the 100 MB limit (I-57).
+- **A symlink planted in a cache folder is replaced, not followed**, so it can't be used to overwrite another file (I-55).
+
+### Accessibility
+- Brand page: captions on light tiles are readable in dark mode (contrast was 1.55:1), and areas that scroll sideways can be reached with the keyboard.
+
+### Changed
+- Squeezing JSON records that have a `log`, `message` or `msg` field takes longer (303 ms against 230 ms, and 262 ms against 166 ms, on two files of 60,000 records), because that text is now checked for errors. Other inputs take the same time within about 10%.
+- The hook no longer treats a command as a narrow query because of a word on the next line of a script (`sudo make` followed by `x grep`).
+
 ## [2.3.0] - 2026-11-19
 
 ### Security
