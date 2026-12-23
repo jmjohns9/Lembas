@@ -358,5 +358,31 @@ class I63_ConverterOutput(unittest.TestCase):
         self.assertIn("pandoc", str(caught.exception.code))
 
 
+class WordNotes(unittest.TestCase):
+    def docx(self, heading=True):
+        def note(tag, i, text, kind=""):
+            return f'<w:{tag} w:id="{i}"{kind}>{support.w_p(text)}</w:{tag}>'
+
+        def ref(tag, i):
+            return f'<w:p><w:r><w:t>Open daily</w:t><w:{tag}Reference w:id="{i}"/><w:t>.</w:t></w:r></w:p>'
+        path = support.tmp("regressions2", "notes.docx")
+        body = (support.w_p("Hours", outline=0) if heading else "") + ref("footnote", 7) + ref("footnote", 3) + ref("endnote", 2)
+        support.make_docx(path, body)
+        with zipfile.ZipFile(path, "a") as z:
+            for tag, notes in (("footnote", note("footnote", 0, "rule", ' w:type="separator"') + note("footnote", 3, "except holidays")
+                                + note("footnote", 7, "except on Sundays")), ("endnote", note("endnote", 2, "see annex"))):
+                z.writestr(f"word/{tag}s.xml", f'<w:{tag}s xmlns:w="{support.W_NS}">{notes}</w:{tag}s>')
+        return path
+
+    def test_notes_are_numbered_as_word_shows_them_and_can_be_found(self):
+        lines = [t for _, t in ithildin.load(self.docx()).lines]
+        self.assertEqual(lines, ["Hours", "Open daily[^1].", "Open daily[^2].", "Open daily[^e1].", "Footnotes",
+                                 "[^1]: except on Sundays", "[^2]: except holidays", "Endnotes", "[^e1]: see annex"])
+        self.assertIn("1 hits", ith("find", self.docx(), "Sundays"))
+
+    def test_notes_do_not_invent_an_outline(self):
+        self.assertEqual(ithildin.load(self.docx(heading=False)).headings, [])
+
+
 if __name__ == "__main__":
     unittest.main()

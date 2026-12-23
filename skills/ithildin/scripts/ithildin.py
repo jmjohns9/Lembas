@@ -332,7 +332,8 @@ def _pdf_outline(doc, reader=None):
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
-def _docx_text(el):
+def _docx_text(el, notes=None):
+    """The text of `el`. `notes` maps note references to the marks to show for them; without it they are left out."""
     out = []
     for node in el.iter():
         tag = node.tag
@@ -342,7 +343,40 @@ def _docx_text(el):
             out.append("\t")
         elif tag in (W + "br", W + "cr"):
             out.append(" ")
+        elif notes and tag in _DOCX_NOTES:
+            out.append(notes.get((tag, node.get(W + "id")), ""))
     return "".join(out)
+
+
+# reference element -> (the part holding the notes, one note, heading, prefix of its marks)
+_DOCX_NOTES = {W + "footnoteReference": ("word/footnotes.xml", W + "footnote", "Footnotes", ""),
+               W + "endnoteReference": ("word/endnotes.xml", W + "endnote", "Endnotes", "e")}
+
+
+def _docx_marks(body):
+    """{(reference tag, id): "[^1]"}. Word numbers notes by where they are referred to, not by id."""
+    marks, count = {}, {}
+    for node in body.iter():
+        key = node.tag, node.get(W + "id")
+        if node.tag in _DOCX_NOTES and key not in marks:
+            count[node.tag] = count.get(node.tag, 0) + 1
+            marks[key] = f"[^{_DOCX_NOTES[node.tag][3]}{count[node.tag]}]"
+    return marks
+
+
+def _add_docx_notes(doc, z, marks):
+    """Footnotes, then endnotes, after the text, each under a heading if the document has headings."""
+    for ref, (part, tag, title, _) in _DOCX_NOTES.items():
+        if part not in z.namelist():
+            continue
+        text = {n.get(W + "id"): norm(_docx_text(n)) for n in _zip_xml(z, part).iter(tag)}
+        found = [(mark, text[i]) for (r, i), mark in marks.items() if r == ref and text.get(i)]
+        if found and doc.headings:
+            doc.headings.append({"line": len(doc.lines), "level": min(h["level"] for h in doc.headings), "num": "", "title": title})
+        if found:
+            doc.add(title)
+        for mark, note in found:
+            doc.add(f"{mark}: {note}")
 
 
 # Word wraps content controls (form fields, template placeholders, generated contents lists) and
@@ -397,9 +431,18 @@ def extract_docx(path):
                 lvl = st.find(f"{W}pPr/{W}outlineLvl")
                 styles[sid] = ((name.get(W + "val") if name is not None else sid) or "",
                                int(lvl.get(W + "val")) + 1 if lvl is not None else None)
+        marks = _docx_marks(body)
+        _docx_body(doc, body, styles, marks)
+        _add_docx_notes(doc, z, marks)
+    if doc.headings:
+        doc.outline_source = "Word heading styles"
+    return doc
+
+
+def _docx_body(doc, body, styles, marks):
     for child in _docx_children(body, (W + "p", W + "tbl")):
         if child.tag == W + "p":
-            text = norm(_docx_text(child))
+            text = norm(_docx_text(child, marks))
             if not text:
                 continue
             level = None
@@ -419,6 +462,7 @@ def extract_docx(path):
                     elif slvl:
                         level = slvl
             if level and level <= 9 and len(text) <= 200:
+                text = norm(_docx_text(child))      # a heading is looked up by its title, so no note marks
                 m = re.match(r"^(\d+(?:\.\d+)*)\.?\s+", text)
                 doc.headings.append({"line": len(doc.lines), "level": level,
                                      "num": m.group(1) if m else "", "title": text})
@@ -426,12 +470,9 @@ def extract_docx(path):
         elif child.tag == W + "tbl":
             rows = []
             for tr in _docx_children(child, (W + "tr",)):   # not .iter(): a nested table's rows are inside a cell
-                cells = [norm(_docx_text(tc)) for tc in _docx_children(tr, (W + "tc",))]
+                cells = [norm(_docx_text(tc, marks)) for tc in _docx_children(tr, (W + "tc",))]
                 rows.append(cells)
             _add_table(doc, rows)
-    if doc.headings:
-        doc.outline_source = "Word heading styles"
-    return doc
 
 
 def _add_table(doc, rows, page=None):
