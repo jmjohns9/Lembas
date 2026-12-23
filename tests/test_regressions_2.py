@@ -111,5 +111,19 @@ class I49_LineLongerThanTheReadLimit(unittest.TestCase):
         self.assertEqual(ith("read", path, "L1", "--max-tokens", need).count("word"), 20000)
 
 
+class I50_FindShowsTheMatch(unittest.TestCase):
+    def test_a_match_far_into_a_long_paragraph_is_visible(self):
+        path = doc_file("i50.md", "# A\n" + "filler " * 200 + "the needle sits here " + "filler " * 200)
+        view = ith("find", path, "needle")
+        shown = view.split("hits)")[-1]
+        self.assertIn("needle", shown)
+        self.assertLess(len(shown), 400)
+        self.assertEqual(shown.count("…"), 2)
+
+    def test_a_cut_line_says_it_was_cut(self):
+        path = doc_file("i50b.md", "# A\nneedle " + "filler " * 200)
+        self.assertIn("…", ith("find", path, "needle").split("hits)")[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

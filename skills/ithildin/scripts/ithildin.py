@@ -1126,6 +1126,21 @@ def render_read(doc, targets, max_tokens):
     return "\n".join(out)
 
 
+def _excerpt(doc, i, rx, width=240):
+    """Line `i` cut to `width` characters around the first match of `rx`, with … where text is left out."""
+    text = doc.lines[i][1]
+    if len(text) <= width:
+        return text
+    m = rx.search(text)
+    if m is None and i + 1 < len(doc.lines):      # the phrase wraps onto the next line
+        m = rx.search(text + " " + doc.lines[i + 1][1])
+    start = 0
+    if m and m.end() > width:
+        start = min(max(0, m.start() - width // 3), len(text) - width)
+    end = start + width
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
 def render_find(doc, patterns, regex, limit, context):
     flags = re.I
     compiled = []
@@ -1165,7 +1180,7 @@ def render_find(doc, patterns, regex, limit, context):
                     continue
                 shown.add(j)
                 mark = ">" if j in listed else " "
-                out.append(f"{mark}{loc(doc, j)} {sid} | {doc.lines[j][1][:240]}")
+                out.append(f"{mark}{loc(doc, j)} {sid} | {_excerpt(doc, j, rx)}")
         if len(hits) > limit:
             out.append(f"  … {len(hits) - limit} more; narrow the pattern or raise -n.")
     return "[ithildin find: " + "; ".join(summary) + "]\n" + "\n".join(out)
