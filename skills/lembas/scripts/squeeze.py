@@ -666,7 +666,7 @@ def _render_array(arr, path, depth, L, out, ind, label, cache):
         if len(picked) < L["bad"]:
             seen = set(picked)
             picked = sorted(picked + [i for i in bad[: 2 * L["bad"]] if i not in seen][: L["bad"] - len(picked)])
-        distinct = f"{len(kinds)} distinct, " if 1 < len(kinds) < len(bad) else ""
+        distinct = f"{len(kinds)} distinct, " if 1 < len(kinds) and len(bad) > len(picked) else ""
         out.append(f"{pad2}items that look like errors or failures: {len(bad)} ({distinct}indexes {', '.join(map(str, bad[:12]))}{'…' if len(bad) > 12 else ''})")
         for i in picked:
             out.append(f"{pad2}  [{i}] {_bad_repr(arr[i], L['line'])}")

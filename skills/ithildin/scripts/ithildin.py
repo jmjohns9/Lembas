@@ -1134,6 +1134,14 @@ def _label(h):
     return h["title"] if h["title"].startswith(h["id"]) else f"{h['id']} {h['title']}"
 
 
+def _same_number(doc, target):
+    """The sections numbered `target`, when that is no section's id because several share the number."""
+    t = target.strip().lstrip("§")
+    if any(h["id"].lower() == t.lower() for h in doc.headings):
+        return []
+    return [h for h in doc.headings if h["num"] and h["num"] == t]
+
+
 def resolve(doc, target):
     if not doc.lines:
         sys.exit("ithildin: this document has no text to read.")
@@ -1162,10 +1170,11 @@ def resolve(doc, target):
     for h in doc.headings:
         if h["id"].lower() == t.lower().lstrip("§"):
             return h["line"], h["end"], _label(h)
+    shared = _same_number(doc, t)
+    if shared:
+        return shared[0]["line"], shared[0]["end"], _label(shared[0])
     low = t.lower()
-    # A number no section has as its id is one that several share (an annex that starts again from 1).
-    hits = ([h for h in doc.headings if h["num"] and h["num"] == t.lstrip("§")]
-            or [h for h in doc.headings if low in h["title"].lower()])
+    hits = [h for h in doc.headings if low in h["title"].lower()]
     if len(hits) == 1:
         h = hits[0]
         return h["line"], h["end"], _label(h)
@@ -1181,6 +1190,10 @@ def render_read(doc, targets, max_tokens):
     for position, target in enumerate(targets):
         a, b, label = resolve(doc, target)
         out.append(f"[ithildin read: {label}, {span(doc, a, b)}]")
+        others = _same_number(doc, target)[1:]      # an annex that starts again from 1, for example
+        if others:
+            out.append(f"[other sections are numbered {target} too; read them by id: " +
+                       "; ".join(_label(h) for h in others[:8]) + "]")
         cur = None
         used = 0
         for i in range(a, b):
