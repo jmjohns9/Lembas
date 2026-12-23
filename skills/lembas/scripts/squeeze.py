@@ -86,6 +86,17 @@ def clean(text):
     return text
 
 
+def wide_encoding(raw):
+    """'utf-32' or 'utf-16' when the bytes start with that byte-order mark, else None. PowerShell's > writes UTF-16."""
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return "utf-32"
+    return "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else None
+
+
+def decode(raw):
+    return raw.decode(wide_encoding(raw) or "utf-8", "replace")
+
+
 def clip(line, limit=MAX_LINE):
     if len(line) <= limit:
         return line
@@ -1058,7 +1069,9 @@ def main(argv=None):
             _write(sys.stderr, f"squeeze: cannot read {args.file}: {exc.strerror or exc}\n")
             return 2
         name, original = args.file, os.path.abspath(args.file)
-    text = raw.decode("utf-8", "replace")
+    text = decode(raw)
+    if wide_encoding(raw):
+        original = None     # grep and sed cannot search the file itself, so point at a UTF-8 copy
     # A forced --type always gets a summary: squeeze() applies its code-and-prose guard only in auto mode.
     view, info = squeeze(text, name, args.type, args.budget, args.threshold, original)
     out = view if view is not None else clean(text)

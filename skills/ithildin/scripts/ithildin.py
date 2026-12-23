@@ -502,12 +502,24 @@ MD_HEADING = re.compile(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
 SECTION_NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+")
 
 
+def _encoding(raw):
+    """The encoding a text file's byte-order mark names; UTF-8 without one."""
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return "utf-32"
+    # utf-8-sig drops a leading byte-order mark, which would otherwise hide a first-line heading.
+    return "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+
+
+def _read_text(path):
+    with open(path, "rb") as f:
+        raw = f.read()
+    return raw.decode(_encoding(raw), "replace")
+
+
 def extract_markdown(path, text=None, kind="Markdown"):
     doc = Doc(path, kind)
     if text is None:
-        # utf-8-sig drops a leading byte-order mark, which would otherwise hide a first-line heading.
-        with open(path, encoding="utf-8-sig", errors="replace") as f:
-            text = f.read()
+        text = _read_text(path)
     fence = False
     pending = []          # rows of a Markdown table being read
 
@@ -588,10 +600,9 @@ class _HTMLText(html.parser.HTMLParser):
 
 
 def extract_html(path):
-    with open(path, encoding="utf-8-sig", errors="replace") as f:
-        p = _HTMLText()
-        p.feed(f.read())
-        p.flush()
+    p = _HTMLText()
+    p.feed(_read_text(path))
+    p.flush()
     return extract_markdown(path, "\n".join(p.out), "HTML page")
 
 
@@ -829,9 +840,11 @@ PANDOC_EXTS = (".rst", ".odt", ".epub", ".rtf", ".org", ".tex", ".adoc", ".texti
 
 
 def _looks_binary(path):
-    """True when the start of the file holds NUL bytes, which text never does and binary formats nearly always do."""
+    """True when the start of the file holds NUL bytes, which text never does and binary formats nearly always do.
+    UTF-16 and UTF-32 text holds them too, but says what it is with a byte-order mark."""
     with open(path, "rb") as f:
-        return b"\x00" in f.read(8192)
+        start = f.read(8192)
+    return b"\x00" in start and _encoding(start) == "utf-8-sig"
 
 
 def _office(extract, path, kind):

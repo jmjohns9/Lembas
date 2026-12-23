@@ -79,7 +79,7 @@ def emit(obj):
 
 def read_text(path, limit=None):
     with open(path, "rb") as fh:
-        return fh.read(MAX_SCAN if limit is None else limit).decode("utf-8", "replace")
+        return squeeze.decode(fh.read(MAX_SCAN if limit is None else limit))
 
 
 def _cut_note(path):

@@ -141,5 +141,21 @@ class I52_ErrorLateInALine(unittest.TestCase):
         self.assertLess(max(map(len, view.split("\n")[1:])), 420)
 
 
+class I53_Utf16(unittest.TestCase):
+    def test_squeeze_reads_a_powershell_log_and_saves_a_searchable_copy(self):
+        for encoding in ("utf-16", "utf-32"):
+            path = doc_file("i53.log", "\r\n".join(FILL + ["ERROR sixteen"] + FILL).encode(encoding))
+            r = support.run_py(support.SQUEEZE_PY, path)
+            view = r.stdout.decode("utf-8")
+            self.assertIn("ERROR sixteen", view)
+            saved = view.split("Full original: ")[1].split(" ;")[0]
+            self.assertIn("ERROR sixteen", support.read(saved))
+
+    def test_ithildin_reads_utf16_documents(self):
+        for name, text in (("i53.md", "# Café\nbody"), ("i53.html", "<h1>Café</h1>body"), ("i53.txt", "Café"),
+                           ("i53.unknown", "Café")):
+            self.assertIn("Café", ith("read", doc_file(name, text.encode("utf-16")), "L1"))
+
+
 if __name__ == "__main__":
     unittest.main()
