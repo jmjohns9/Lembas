@@ -990,12 +990,21 @@ def _store(text, path):
     # Command output can contain secrets, so the cache is readable by the current user only, and each
     # copy is deleted after keep_hours(). Saving the same output again restarts its clock.
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    if os.path.exists(path):
+    if os.path.isfile(path) and not os.path.islink(path):
         os.utime(path)
     else:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        # Written under another name and moved into place, so a full disk or a second process saving the
+        # same output cannot leave half a copy, and a symlink in the way is replaced, not followed. The
+        # temporary name has the form _prune() knows, so a copy left by a killed process still expires.
+        tmp = os.path.join(os.path.dirname(path), os.urandom(6).hex() + ".txt")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
+                fh.write(text)
+            os.replace(tmp, path)
+        except BaseException:
+            os.remove(tmp)
+            raise
     _prune(os.path.dirname(path), keep_hours())
     return path
 

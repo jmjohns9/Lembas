@@ -190,5 +190,59 @@ class I54_ErrorsOutsideLogs(unittest.TestCase):
         self.assertIn("2 distinct", view)
 
 
+class I55_SavingIsAtomic(unittest.TestCase):
+    def test_processes_saving_the_same_output_all_get_a_summary(self):
+        folder = support.tmp("i55", "x")
+        data = "\n".join(FILL * 2)
+        real_exists = os.path.exists
+        path = squeeze._cache_path(data, "log", folder)
+        os.makedirs(folder, exist_ok=True)
+        support.write(path, data)
+        # Another process created the file between this one's check and its write.
+        with mock.patch.object(squeeze.os.path, "exists", lambda p: p != path and real_exists(p)), \
+                mock.patch.object(squeeze.os.path, "isfile", lambda p: False):
+            self.assertEqual(squeeze._store(data, path), path)
+        self.assertEqual(support.read(path), data)
+
+    def test_a_failed_write_leaves_no_partial_copy(self):
+        folder = os.path.dirname(support.tmp("i55b", "x"))
+        path = os.path.join(folder, "0" * 12 + ".log")
+
+        class Full(Exception):
+            pass
+        with mock.patch.object(squeeze.os, "fdopen", side_effect=Full):
+            self.assertRaises(Full, squeeze._store, "text", path)
+        self.assertEqual(os.listdir(folder), [])
+
+    @unittest.skipIf(os.name == "nt", "symlinks need a privilege on Windows")
+    def test_a_symlink_planted_in_a_cache_does_not_reach_its_target(self):
+        target = doc_file("i55-target", "precious")
+        saved = os.path.join(os.path.dirname(support.tmp("i55c", "x")), "0" * 12 + ".log")
+        os.symlink(target, saved)
+        squeeze._store("text", saved)
+        self.assertEqual(support.read(saved), "text")
+        cache = os.path.dirname(support.tmp("i55d", "x"))
+        path = doc_file("i55.md", "# A\ntext")
+        with mock.patch.dict(os.environ, ITHILDIN_CACHE=cache):
+            ithildin.load(path)
+            entry = os.path.join(cache, os.listdir(cache)[0])
+            os.remove(entry)
+            os.symlink(target, entry)
+            ithildin.load(path)
+        self.assertEqual(support.read(target), "precious")
+        self.assertEqual(os.listdir(cache), [os.path.basename(entry)])
+
+    def test_threads_loading_one_document_leave_one_whole_entry(self):
+        cache = os.path.dirname(support.tmp("i55e", "x"))
+        path = doc_file("i55e.md", "# A\n" + "text\n" * 5000)
+        with mock.patch.dict(os.environ, ITHILDIN_CACHE=cache):
+            threads = [threading.Thread(target=ithildin.load, args=(path,)) for _ in range(6)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+        names = os.listdir(cache)
+        self.assertEqual(len(names), 1)
+        json.loads(support.read(os.path.join(cache, names[0])))
+
+
 if __name__ == "__main__":
     unittest.main()

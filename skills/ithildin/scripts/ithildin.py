@@ -918,11 +918,18 @@ def load(path):
     finish(doc)
     if not cpath:
         return doc
+    # Written under another name and moved into place, so another process never reads half an entry and a
+    # symlink in the way is replaced, not followed. _prune() knows the form of the temporary name.
+    tmp = os.path.join(folder, os.urandom(20).hex() + ".json")
     try:
-        with os.fdopen(os.open(cpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
             json.dump({k: v for k, v in doc.__dict__.items() if k != "path"}, f)
+        os.replace(tmp, cpath)
     except OSError:
-        pass
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
     return doc
 
 
