@@ -550,6 +550,8 @@ MD_FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})\s*(.*)$")   # ```x``` on one
 MD_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}")
 # A closing run of #s counts only after a space, so "C#" keeps its #.
 MD_HEADING = re.compile(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
+MD_UNDERLINE = re.compile(r"^ {0,3}(={3,}|-{3,})$")        # the line above it is a heading
+MD_NOT_TITLE = re.compile(r"^\s*([-*+>|#]|\d+[.)]\s|```|~~~|    )")
 SECTION_NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+")
 
 
@@ -573,6 +575,8 @@ def extract_markdown(path, text=None, kind="Markdown"):
         text = _read_text(path)
     fence = ""            # the marker of the open code fence, if any
     pending = []          # rows of a Markdown table being read
+    para = 0              # how many lines the paragraph being read has so far
+    front_matter = False
 
     def flush_table():
         rows = [[norm(c) for c in r.strip().strip("|").split("|")] for r in pending
@@ -581,8 +585,22 @@ def extract_markdown(path, text=None, kind="Markdown"):
         if rows:
             _add_table(doc, rows)
 
-    for raw in text.splitlines():
+    for number, raw in enumerate(text.splitlines()):
         line = raw.rstrip()
+        if line == "---" and (number == 0 or front_matter):    # settings between two rules at the top of the file
+            front_matter = not front_matter
+            para = 0
+            doc.add(line)
+            continue
+        m = MD_UNDERLINE.match(line)
+        if m and para == 1 and doc.lines and not fence and not front_matter and not MD_NOT_TITLE.match(doc.lines[-1][1]):
+            title = doc.lines[-1][1]
+            n = SECTION_NUMBER.match(title)
+            doc.headings.append({"line": len(doc.lines) - 1, "level": 1 if m.group(1)[0] == "=" else 2,
+                                 "num": n.group(1) if n else "", "title": title})
+            para = 0
+            continue
+        para = para + 1 if line.strip() and not MD_FENCE.match(line) else 0
         m = MD_FENCE.match(line)
         if m and not fence:
             fence = m.group(1)
@@ -590,6 +608,7 @@ def extract_markdown(path, text=None, kind="Markdown"):
             fence = ""
         if not fence and line.lstrip().startswith("|") and line.rstrip().endswith("|"):
             pending.append(line)
+            para = 0
             continue
         if pending:
             flush_table()
@@ -602,6 +621,7 @@ def extract_markdown(path, text=None, kind="Markdown"):
             doc.headings.append({"line": len(doc.lines), "level": len(m.group(1)),
                                  "num": n.group(1) if n else "", "title": title})
             doc.add(title)
+            para = 0
         else:
             doc.add(line if fence else norm(line))
     if pending:
