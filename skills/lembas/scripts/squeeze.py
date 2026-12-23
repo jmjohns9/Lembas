@@ -70,12 +70,17 @@ def clean(text):
     text = ANSI.sub("", text)
     if text.startswith("﻿"):       # written by Excel and many Windows tools; it hides JSON and renames the first CSV column
         text = text[1:]
+    if "\r" in text and "\n" not in text:      # carriage returns are the only line breaks
+        text = text.replace("\r", "\n")
     if "\r" in text:
         out = []
         for line in text.split("\n"):
             line = line.rstrip("\r")
             if "\r" in line:
-                line = line.rsplit("\r", 1)[-1]
+                # A progress bar redraws its line, so the last state is enough, but an error or warning
+                # printed in between was on screen too.
+                *before, last = line.split("\r")
+                line = " | ".join(list(dict.fromkeys(p for p in before if _severity(p))) + [last])
             out.append(line)
         text = "\n".join(out)
     return text

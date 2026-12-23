@@ -65,5 +65,16 @@ class I46_NestedErrors(unittest.TestCase):
         self.assertIn("(1 distinct)", view)
 
 
+class I47_CarriageReturns(unittest.TestCase):
+    def test_an_error_overwritten_by_a_progress_bar_is_kept(self):
+        view = view_of(FILL + ["ERROR disk gone\rprogress 99%\rprogress 100%"] + FILL)
+        self.assertIn("ERROR disk gone", view)
+        self.assertNotIn("99%", view)
+
+    def test_a_file_with_only_carriage_returns_keeps_its_lines(self):
+        self.assertEqual(squeeze.clean("a\rb\rc"), "a\nb\nc")
+        self.assertEqual(squeeze.clean("10%\r50%\r100%\nnext"), "100%\nnext")
+
+
 if __name__ == "__main__":
     unittest.main()
