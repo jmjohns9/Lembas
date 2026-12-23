@@ -246,7 +246,7 @@ class SqueezeLog(unittest.TestCase):
         shown = sum(f"disk {n} nearly" in body for n in names)
         self.assertIn("20 warnings", facts)
         self.assertLess(shown, len(names))
-        self.assertIn(f"[{len(names) - shown} more distinct warnings not shown]", body)
+        self.assertIn(f"[{len(names) - shown} more distinct warnings not shown", body)
 
     def test_very_long_lines_are_clipped(self):
         body, _ = squeeze.squeeze_log("ERROR " + "x" * 1000 + "\nok\n", 1500)

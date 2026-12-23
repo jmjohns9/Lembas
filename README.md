@@ -14,41 +14,14 @@
 
 ## What is Lembas
 
-In *The Lord of the Rings*, one small bite of elven bread called lembas feeds a traveler for a day. Lembas answers work the same way: small, because every sentence carries something you need.
-
 Most of a typical AI reply isn't the answer. It's setup, a restated question, hedging, background nobody asked for and an offer to help. Lembas cuts those. What's left reads like a staff engineer's code review comment: the root cause, the exact fix and how to confirm it, the alternatives with when each one wins, and the trade-off that decides it.
 
-Lembas also cuts what Claude **reads**. It queries large files before reading them, and it ships `squeeze.py`, which turns a 24,000-line log into a summary of about 1,300 tokens that keeps every distinct error. The repository holds a second skill, **Ithildin**, for long documents: it maps a 400-page book in about 2,000 tokens, then reads only the sections a question needs.
+The repository holds two skills:
 
-New to tokens and context windows? [docs/HOW_LEMBAS_WORKS.md](docs/HOW_LEMBAS_WORKS.md) explains them and walks through the code.
+- **Lembas** makes Claude's answers short and dense. It also cuts what Claude *reads*: `squeeze.py` turns a 24,000-line log into a summary of about 1,300 tokens that keeps every distinct error.
+- **Ithildin** answers questions about long documents. It maps a 400-page book in about 2,000 tokens, then reads only the sections a question needs.
 
-## What's new
-
-**[2.3.0](https://github.com/jmjohns9/lembas/releases/tag/v2.3.0)** (latest) hardens Lembas for machines that handle sensitive data ([SECURITY.md](SECURITY.md)):
-
-- **Saved copies expire** after 24 hours. Set `LEMBAS_SQUEEZE_KEEP_HOURS` and `ITHILDIN_CACHE_HOURS` to change that, or to `0` to keep nothing on disk.
-- **Documents can't reach other files.** pandoc runs sandboxed, so an include directive in a document can't pull other files from your computer into what Claude reads. Word and PowerPoint files that unpack past safe sizes are refused.
-- **Instructions planted in logs or documents** are reported to you instead of followed.
-- **Checksums.** Each release has a `SHA256SUMS` file for verifying the downloads.
-
-**[2.2.2](https://github.com/jmjohns9/lembas/releases/tag/v2.2.2)**, **[2.2.1](https://github.com/jmjohns9/lembas/releases/tag/v2.2.1)** and **[2.2.0](https://github.com/jmjohns9/lembas/releases/tag/v2.2.0)** come from a full review of the code ([docs/CODE_REVIEW.md](docs/CODE_REVIEW.md)):
-
-- **Faster.** `find` with 12,000 hits went from 2,555 ms to 371 ms, squeezing 100,000 JSON objects from 1,005 ms to 673 ms, and the hook on a small result, which runs on every tool call, from 28.8 ms to 19.9 ms. Output is byte-identical.
-- **Fixes.** Piped output is no longer lost when the cache folder can't be written or the terminal isn't UTF-8. The hook no longer summarises a partial Read as if it were the whole file. Slide numbers in reordered decks are right, and Word text inside content controls is read. Cache files are private to the current user.
-- **Ithildin keeps chapter headings** that open many pages of a PDF without bookmarks, instead of removing them as running headers (2.2.1).
-- **Tested.** 43 tests became 490, with 98% line coverage, run by CI on Python 3.10, 3.12 and 3.13.
-- **Downloads.** Each release has `lembas.skill` and `ithildin.skill` attached for the Claude apps.
-
-Every change is in the [CHANGELOG](CHANGELOG.md); every version is on the [releases page](https://github.com/jmjohns9/lembas/releases).
-
-## Key features
-
-- **Answers you can act on at once.** Every reply to a problem names the cause, gives the exact fix and how to confirm it, weighs the alternatives and says why the fix wins. Code, commands, paths and numbers are never shortened.
-- **About 60% shorter replies.** No greetings, recaps or offers of help, and word budgets per kind of question. On the benchmark below, replies were 61% to 62% shorter than with no prompt, and more complete in blind review than the alternatives tested.
-- **Complete where it matters.** Safety warnings, irreversible actions, multi-step procedures and anything saved outside the chat keep every step.
-- **Big logs, JSON and CSV in a page.** `squeeze.py` keeps every distinct error and warning, counts repeats, profiles columns, flags outliers and points to the full original by line number, so exact answers are one `sed` away.
-- **Long documents without reading them whole.** Ithildin maps PDFs, Word files, decks, Markdown and HTML, finds terms with their page and section, and reads one section at a time, with page citations.
-- **Nothing to install, nothing sent anywhere.** Both scripts are standard-library Python 3.8+ and run locally. Optional libraries improve PDF reading.
+The name comes from *The Lord of the Rings*, where one small bite of elven bread called lembas feeds a traveler for a day. New to tokens and context windows? [docs/HOW_LEMBAS_WORKS.md](docs/HOW_LEMBAS_WORKS.md) explains them and walks through the code.
 
 ## Results
 
@@ -95,6 +68,28 @@ python3 ~/.claude/skills/lembas/hooks/squeeze_hook.py --print-settings
 ```
 
 Merge the JSON it prints into `~/.claude/settings.json`.
+
+## Key features
+
+- **Answers you can act on at once.** Every reply to a problem names the cause, gives the exact fix and how to confirm it, weighs the alternatives and says why the fix wins. Code, commands, paths and numbers are never shortened.
+- **Complete where it matters.** Safety warnings, irreversible actions, multi-step procedures and anything saved outside the chat keep every step.
+- **Big logs, JSON and CSV in a page.** `squeeze.py` shows every distinct error and warning, or says how many more there are. It counts repeats, profiles columns, flags outliers and points to the full original by line number.
+- **Long documents without reading them whole.** Ithildin maps PDFs, Word files (footnotes and endnotes included), decks, Markdown and HTML, finds terms with their page and section, and reads one section at a time.
+- **Nothing to install, nothing sent anywhere.** Both scripts are standard-library Python 3.8+ and run locally. Optional libraries improve PDF reading.
+
+## What's new
+
+**Unreleased.** A second full review of the code found and fixed 18 bugs, each with a test ([details](docs/CODE_REVIEW.md#second-review)). The ones you may have met:
+
+- **Errors that went missing.** `squeeze.py` could leave out an error without saying so when a progress bar overwrote it, or when it was nested in a repeated error, far along a long line, or inside plain text or container logs.
+- **A hook that could freeze** on a command such as `git git git ...`. The time it takes now grows only in step with the length of the command.
+- **Ithildin's `find` shows the match** when it is deep in a long paragraph, and `read` no longer gets stuck on a very long line.
+- **Windows.** Logs written by PowerShell (UTF-16) are read correctly, and accents in PDFs survive.
+- **New:** Ithildin reads Word footnotes and endnotes, and recognises Markdown headings underlined with `===` or `---`.
+
+**[2.3.0](https://github.com/jmjohns9/lembas/releases/tag/v2.3.0)** is the latest release. It hardened Lembas for machines that handle sensitive data: saved copies expire, documents can't pull in other files, and planted instructions are reported instead of followed ([SECURITY.md](SECURITY.md)).
+
+Every change is in the [CHANGELOG](CHANGELOG.md); every version is on the [releases page](https://github.com/jmjohns9/lembas/releases).
 
 ## Usage examples
 
@@ -189,12 +184,12 @@ S1 ACME X-200 Maintenance Manual | L1-1390 | 64,925w
     1.1 Scope | L4-33 | 1,418w | Measure the pump assembly after the first 50 hours; the nominal value is 889 mm.
 ```
 
-`find` gives each phrasing its own count and shows where each hit is (long lines are clipped):
+`find` gives each phrasing its own count and shows where each hit is (a long line is cut around the match, with … where text is left out):
 
 ```
 [ithildin find: 'coolant outlet temperature': 1 hits in 1 sections (7.3); 'OF-7731-B': 1 hits in 1 sections (S58)]
 == 'coolant outlet temperature' (1 hits)
->L769 §7.3 | Clean the coolant loop and log the reading in the maintenance record. ...
+>L769 §7.3 | …ontrol panel using the approved solvent. Inspect the drive belt using the approved solvent. During continuous duty the maximum coolant outlet temperature is 104 °C; if the gauge exceeds this value, reduce load and inspect the radiator core.
 == 'OF-7731-B' (1 hits)
 >L1383 §S58 | | Oil filter | OF-7731-B | 1 |
 ```
@@ -244,9 +239,9 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Expected: `Ran 503 tests` and `OK (expected failures=1)`. The one expected failure is the case [I-43](docs/CODE_REVIEW.md#i-43) leaves open: one chapter per page, numbered like the pages. Without the extra packages, `python3 -m unittest discover -s tests` still runs and skips the tests that need them.
+Expected: `Ran 550 tests` and `OK (expected failures=1)`. The one expected failure is the case [I-43](docs/CODE_REVIEW.md#i-43) leaves open: one chapter per page, numbered like the pages. Without the extra packages, `python3 -m unittest discover -s tests` still runs and skips the tests that need them.
 
-Coverage and lint:
+Coverage (98% of lines at the last run) and lint:
 
 ```bash
 .venv/bin/coverage run -m unittest discover -s tests && .venv/bin/coverage combine && .venv/bin/coverage report

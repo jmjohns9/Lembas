@@ -1,0 +1,481 @@
+#!/usr/bin/env python3
+"""Regression tests for the second review: one class per finding, I-46 onward, in docs/CODE_REVIEW.md.
+
+Each class holds at least one test that was seen to fail against the unfixed code; the others guard
+behaviour the fix had to keep. Run: python3 tests/test_regressions_2.py
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import unittest
+import zipfile
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import support  # noqa: E402
+import squeeze  # noqa: E402
+import ithildin  # noqa: E402
+
+FILL = [f"2026-01-01 00:00:{i % 60:02d} INFO tick {i}" for i in range(1500)]
+
+
+def view_of(lines, kind="auto", **kw):
+    text = lines if isinstance(lines, str) else "\n".join(lines)
+    return squeeze.squeeze(text, kind=kind, original_path="/x.log", **kw)[0]
+
+
+def doc_file(name, data):
+    path = support.tmp("regressions2", name)
+    with open(path, "wb") as fh:
+        fh.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+    return path
+
+
+def ith(*args):
+    """Run ithildin in-process; return what it printed, or its exit message."""
+    try:
+        return support.ithildin_out(*args)
+    except SystemExit as exc:
+        return str(exc.code)
+
+
+def seconds(code, data=""):
+    """How long a snippet takes in its own process, stopped at 10 s so slow code fails instead of hanging."""
+    start = time.time()
+    try:
+        subprocess.run([sys.executable, "-c", code], input=data.encode(), timeout=10, check=True)
+    except subprocess.TimeoutExpired:
+        return 99
+    return time.time() - start
+
+
+class I46_NestedErrors(unittest.TestCase):
+    def test_a_new_error_inside_a_repeated_block_is_shown(self):
+        view = view_of(FILL + ["ERROR build failed", "  error: missing alpha"] + FILL
+                       + ["ERROR build failed", "  error: missing beta"] + FILL)
+        self.assertIn("missing alpha", view)
+        self.assertIn("missing beta", view)
+
+    def test_a_block_that_repeats_exactly_is_still_shown_once(self):
+        block = ["ERROR build failed", "  error: missing alpha"]
+        view = view_of(FILL + block + FILL + block + FILL)
+        self.assertEqual(view.count("missing alpha"), 1)
+        self.assertIn("(1 distinct)", view)
+
+
+class I47_CarriageReturns(unittest.TestCase):
+    def test_an_error_overwritten_by_a_progress_bar_is_kept(self):
+        view = view_of(FILL + ["ERROR disk gone\rprogress 99%\rprogress 100%"] + FILL)
+        self.assertIn("ERROR disk gone", view)
+        self.assertNotIn("99%", view)
+        self.assertIn("progress 100%", view)
+
+    def test_a_file_with_only_carriage_returns_keeps_its_lines(self):
+        self.assertEqual(squeeze.clean("a\rb\rc"), "a\nb\nc")
+        self.assertEqual(squeeze.clean("10%\r50%\r100%\nnext"), "100%\nnext")
+
+
+class I48_HookRegexTime(unittest.TestCase):
+    hook = support.load_script("squeeze_hook_regressions_2", support.HOOK_PY)
+
+    def test_repeated_wrapper_words_do_not_hang_the_hook(self):
+        for command in ("git " * 3000 + "z", "sudo env " * 1500 + "z", "\n" * 20000 + "z",
+                        "A=1 " * 5000 + "z", "bash -c 'git " * 1000 + "z"):
+            code = (f"import sys; sys.path.insert(0, {os.path.dirname(support.HOOK_PY)!r}); import squeeze_hook; "
+                    "squeeze_hook.NARROWING.search(sys.stdin.read())")
+            self.assertLess(seconds(code, command), 3, command[:20])
+
+    def test_wrapped_queries_are_still_recognised(self):
+        for command in ("sudo env grep x f", "bash -c 'sudo grep x f'", "sudo bash -c \"cat f | head\"",
+                        "docker exec app sh -c 'tail -5 f'", "git -C repo grep x", "ssh host tail f"):
+            self.assertTrue(self.hook.NARROWING.search(command), command)
+        for command in ("git log", "sudo make", "bash -c 'npm test'", "cat more.log"):
+            self.assertFalse(self.hook.NARROWING.search(command), command)
+
+
+class I49_LineLongerThanTheReadLimit(unittest.TestCase):
+    def test_the_line_is_shown_in_part_and_the_hint_moves_on(self):
+        path = doc_file("i49.txt", "word " * 20000 + "\nsecond line\n")
+        view = ith("read", path, "L1-2", "--max-tokens", "1000")
+        self.assertGreater(view.count("word"), 500)
+        self.assertLess(len(view), 5000)
+        self.assertIn("--max-tokens", view.split("\n")[-2])
+        self.assertIn("L2-2", view)
+        self.assertNotIn("L1-2", view.split("\n")[-2])
+
+    def test_raising_the_limit_as_told_reads_the_whole_line(self):
+        path = doc_file("i49b.txt", "word " * 20000)
+        view = ith("read", path, "L1", "--max-tokens", "1000")
+        need = view.split("--max-tokens ")[1].split()[0].rstrip(".]")
+        self.assertEqual(ith("read", path, "L1", "--max-tokens", need).count("word"), 20000)
+
+
+class I50_FindShowsTheMatch(unittest.TestCase):
+    def test_a_match_far_into_a_long_paragraph_is_visible(self):
+        path = doc_file("i50.md", "# A\n" + "filler " * 200 + "the needle sits here " + "filler " * 200)
+        view = ith("find", path, "needle")
+        shown = view.split("hits)")[-1]
+        self.assertIn("needle", shown)
+        self.assertLess(len(shown), 400)
+        self.assertEqual(shown.count("…"), 2)
+
+    def test_a_cut_line_says_it_was_cut(self):
+        path = doc_file("i50b.md", "# A\nneedle " + "filler " * 200)
+        self.assertIn("…", ith("find", path, "needle").split("hits)")[-1])
+
+
+class I51_LongMessagesAreNotMerged(unittest.TestCase):
+    def test_errors_and_warnings_that_differ_late_stay_distinct(self):
+        for level in ("ERROR", "WARN"):
+            prefix = f"{level} " + "very/long/prefix/" * 14
+            view = view_of(FILL + [prefix + "alpha", "x", prefix + "beta"] + FILL)
+            self.assertIn("alpha", view)
+            self.assertIn("beta", view)
+
+
+class I52_ErrorLateInALine(unittest.TestCase):
+    def test_the_error_is_shown_when_it_lies_past_the_clip(self):
+        view = view_of(FILL + ["2026-01-01 ctx " + "k=v " * 200 + "ERROR disk gone " + "k=v " * 200] + FILL)
+        self.assertIn("ERROR disk gone", view)
+        self.assertLess(max(map(len, view.split("\n")[1:])), 420)
+
+
+class I53_Utf16(unittest.TestCase):
+    def test_squeeze_reads_a_powershell_log_and_saves_a_searchable_copy(self):
+        for encoding in ("utf-16", "utf-32"):
+            path = doc_file("i53.log", "\r\n".join(FILL + ["ERROR sixteen"] + FILL).encode(encoding))
+            r = support.run_py(support.SQUEEZE_PY, path)
+            view = r.stdout.decode("utf-8")
+            self.assertIn("ERROR sixteen", view)
+            saved = view.split("Full original: ")[1].split(" ;")[0]
+            self.assertIn("ERROR sixteen", support.read(saved))
+
+    def test_ithildin_reads_utf16_documents(self):
+        for name, text in (("i53.md", "# Café\nbody"), ("i53.html", "<h1>Café</h1>body"), ("i53.txt", "Café"),
+                           ("i53.unknown", "Café")):
+            self.assertIn("Café", ith("read", doc_file(name, text.encode("utf-16")), "L1"))
+
+
+class I54_ErrorsOutsideLogs(unittest.TestCase):
+    def test_unrecognised_text(self):
+        import random
+        rnd = random.Random(1)
+        words = "alpha beta gamma delta eps zeta eta theta iota kappa".split()
+        lines = [" ".join(rnd.choices(words, k=rnd.randint(5, 15))) for _ in range(5000)]
+        lines[2500] = "ERROR hidden disk gone"
+        view, info = squeeze.squeeze("\n".join(lines), original_path="/x")
+        self.assertEqual(info["kind"], "text")
+        self.assertIn("L2501 ERROR hidden disk gone", view)
+        self.assertLessEqual(squeeze.est_tokens(view), squeeze.DEFAULT_BUDGET + 200)
+
+    def test_strings_in_a_json_array(self):
+        logs = [f"line {i} all is well" for i in range(1000)]
+        logs[500] = "ERROR disk corrupt"
+        view = view_of(json.dumps({"logs": logs}))
+        self.assertIn("[500]", view)
+        self.assertIn("ERROR disk corrupt", view)
+
+    def test_container_logs_keep_the_error_in_a_text_field(self):
+        recs = [{"log": f"INFO tick {i}", "stream": "stdout"} for i in range(1000)]
+        recs[500]["log"] = "ERROR disk corrupt"
+        view = view_of("\n".join(map(json.dumps, recs)))
+        self.assertIn("ERROR disk corrupt", view)
+
+    def test_a_rare_failure_is_not_crowded_out_by_a_common_one(self):
+        recs = [{"level": "error", "msg": f"db timeout after {i} ms", "n": i} for i in range(1000)]
+        recs[700]["msg"] = "disk corrupt"
+        view = view_of("\n".join(map(json.dumps, recs)))
+        self.assertIn("disk corrupt", view)
+        self.assertIn("2 distinct", view)
+
+
+class I55_SavingIsAtomic(unittest.TestCase):
+    def test_processes_saving_the_same_output_all_get_a_summary(self):
+        folder = support.tmp("i55", "x")
+        data = "\n".join(FILL * 2)
+        real_exists = os.path.exists
+        path = squeeze._cache_path(data, "log", folder)
+        os.makedirs(folder, exist_ok=True)
+        support.write(path, data)
+        # Another process created the file between this one's check and its write.
+        with mock.patch.object(squeeze.os.path, "exists", lambda p: p != path and real_exists(p)), \
+                mock.patch.object(squeeze.os.path, "isfile", lambda p: False):
+            self.assertEqual(squeeze._store(data, path), path)
+        self.assertEqual(support.read(path), data)
+
+    def test_a_failed_write_leaves_no_partial_copy(self):
+        folder = os.path.dirname(support.tmp("i55b", "x"))
+        path = os.path.join(folder, "0" * 12 + ".log")
+
+        class Full(Exception):
+            pass
+        with mock.patch.object(squeeze.os, "fdopen", side_effect=Full):
+            self.assertRaises(Full, squeeze._store, "text", path)
+        self.assertEqual(os.listdir(folder), [])
+
+    @unittest.skipIf(os.name == "nt", "symlinks need a privilege on Windows")
+    def test_a_symlink_planted_in_a_cache_does_not_reach_its_target(self):
+        target = doc_file("i55-target", "precious")
+        saved = os.path.join(os.path.dirname(support.tmp("i55c", "x")), "0" * 12 + ".log")
+        os.symlink(target, saved)
+        squeeze._store("text", saved)
+        self.assertEqual(support.read(saved), "text")
+        cache = os.path.dirname(support.tmp("i55d", "x"))
+        path = doc_file("i55.md", "# A\ntext")
+        with mock.patch.dict(os.environ, ITHILDIN_CACHE=cache):
+            ithildin.load(path)
+            entry = os.path.join(cache, os.listdir(cache)[0])
+            os.remove(entry)
+            os.symlink(target, entry)
+            ithildin.load(path)
+        self.assertEqual(support.read(target), "precious")
+        self.assertEqual(os.listdir(cache), [os.path.basename(entry)])
+
+    def test_threads_loading_one_document_leave_one_whole_entry(self):
+        cache = os.path.dirname(support.tmp("i55e", "x"))
+        path = doc_file("i55e.md", "# A\n" + "text\n" * 5000)
+        with mock.patch.dict(os.environ, ITHILDIN_CACHE=cache):
+            threads = [threading.Thread(target=ithildin.load, args=(path,)) for _ in range(6)]
+            [t.start() for t in threads]
+            [t.join() for t in threads]
+        names = os.listdir(cache)
+        self.assertEqual(len(names), 1)
+        json.loads(support.read(os.path.join(cache, names[0])))
+
+
+class I56_LongUnbrokenLines(unittest.TestCase):
+    def test_time_grows_in_line_with_length(self):
+        for unit in ("A", "a.", "a+", "-", "1", " ", "=", "/a", "x-"):
+            code = (f"import sys; sys.path.insert(0, {os.path.dirname(support.SQUEEZE_PY)!r}); import squeeze; "
+                    "l = sys.stdin.read(); squeeze._severity(l); squeeze.template(l); squeeze._error_key(l)")
+            self.assertLess(seconds(code, unit * (300000 // len(unit))), 3, repr(unit))
+
+    def test_class_names_and_urls_still_match(self):
+        self.assertEqual(squeeze._severity("java.lang.NullPointerException: x"), 2)
+        self.assertEqual(squeeze._severity("KeyError: x"), 2)
+        self.assertEqual(squeeze.template("get git+ssh://h/a?b=1 ok"), "get <url> ok")
+
+
+class I57_XmlEntities(unittest.TestCase):
+    def test_office_files_that_declare_entities_are_refused(self):
+        dtd = '<!DOCTYPE x [<!ENTITY a "%s">]>' % ("A" * 100)
+        for encoding in ("utf-8", "utf-16"):
+            path = support.tmp("regressions2", "i57.docx")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("word/document.xml", (dtd + f'<w:document xmlns:w="{support.W_NS}"><w:body><w:p><w:r><w:t>'
+                                                 "&a;</w:t></w:r></w:p></w:body></w:document>").encode(encoding))
+            message = ith("map", path)
+            self.assertIn("entities", message)
+            self.assertNotIn("ithildin map", message)
+
+
+class I58_RepeatedSectionNumber(unittest.TestCase):
+    def test_read_says_which_other_sections_share_the_number(self):
+        path = doc_file("i58.md", "# Main\n## 1 Alpha\naa\n# Annex\n## 1 Beta\nbb\n")
+        view = ith("read", path, "1")
+        self.assertIn("aa", view)
+        self.assertIn("S4 1 Beta", view)
+        self.assertIn("bb", ith("read", path, "S4"))
+        self.assertNotIn("other sections", ith("read", path, "S2"))
+
+
+class I59_CodeFences(unittest.TestCase):
+    def titles(self, text):
+        return [h["title"] for h in ithildin.load(doc_file("i59.md", text)).headings]
+
+    def test_a_fence_closes_only_on_its_own_kind_and_length(self):
+        self.assertEqual(self.titles("# A\n````\n```\n# code\n```\n# code\n````\n# B\n"), ["A", "B"])
+        self.assertEqual(self.titles("# A\n~~~\n```\n# code\n~~~\n# B\n"), ["A", "B"])
+        self.assertEqual(self.titles("# A\n```\n~~~\n# code\n```\n# B\n"), ["A", "B"])
+
+    def test_inline_code_on_its_own_line_does_not_open_a_fence(self):
+        self.assertEqual(self.titles("# A\n```npm test```\n# B\n"), ["A", "B"])
+
+
+class I60_HtmlText(unittest.TestCase):
+    def test_preformatted_text_keeps_its_lines_and_indentation(self):
+        path = doc_file("i60.html", "<h1>A</h1><pre><code>def f():\n    return <b>1</b>\n# note\n</code></pre><p>after  it</p>")
+        doc = ithildin.load(path)
+        self.assertEqual([t for _, t in doc.lines], ["A", "def f():", "    return 1", "# note", "after it"])
+        self.assertEqual([h["title"] for h in doc.headings], ["A"])
+
+    def test_a_paragraph_that_looks_like_markdown_is_text(self):
+        doc = ithildin.load(doc_file("i60b.html", "<h2>2.1 Scope</h2><p># of units</p><p>```</p><h2>B</h2>"))
+        self.assertEqual([(h["title"], h["level"], h["num"]) for h in doc.headings], [("2.1 Scope", 2, "2.1"), ("B", 2, "")])
+        self.assertIn("# of units", [t for _, t in doc.lines])
+
+
+class I61_CsvRowNumbers(unittest.TestCase):
+    def test_a_row_is_numbered_by_the_line_it_starts_on(self):
+        text = "id,note\n" + "".join(f'{i},"a\nb{i}"\n' for i in range(3000))
+        view = view_of(text, "csv")
+        self.assertIn("L2 0,", view)
+        self.assertIn("L4 1,", view)
+        self.assertIn("L6000 2999,", view)
+
+
+class I62_HintFindsHiddenErrors(unittest.TestCase):
+    LINES = ["FATAL x", "err: x", "critical x", "kernel panic x", "NullPointerException x", "Traceback x", "failed x",
+             "failure x", "permission denied", "connection refused", "segfault", "Segmentation fault", "aborted", "killed",
+             "OOM", "out of memory", "unhandled x", "uncaught x", "timed out", "timeout", '"GET /" 503 12', "HTTP/1.1 502 Bad",
+             "E   assert x"]
+
+    def grep(self, view, marker, lines):
+        hint = next(l for l in view.split("\n") if marker in l)
+        pattern = hint.split("-E '")[1].split("'")[0]
+        r = subprocess.run(["grep", "-i", "-E", pattern], input="\n".join(lines).encode(), stdout=subprocess.PIPE)
+        return r.stdout.decode().splitlines()
+
+    @unittest.skipIf(os.name == "nt", "needs grep")
+    def test_the_printed_grep_finds_every_kind_of_error_and_warning(self):
+        for line in self.LINES:
+            self.assertEqual(squeeze._severity(line), 2, line)
+        names = [a + b for a in "abcdefghijkl" for b in "abcdefghijkl"]
+        view = view_of(FILL + [f"FATAL {n} broke" for n in names] + FILL)
+        self.assertEqual(self.grep(view, "more distinct error", self.LINES), self.LINES)
+        warnings = ["WARN x", "deprecated x", "retrying x", '"GET /" 404 12', "UserWarning: x"]
+        view = view_of(FILL + [f"WARN {n} odd" for n in names] + FILL)
+        self.assertEqual(self.grep(view, "more distinct warning", warnings), warnings)
+
+
+class I63_ConverterOutput(unittest.TestCase):
+    def test_output_is_utf8_whatever_the_system_encoding(self):
+        code = "import sys; sys.stdout.buffer.write('Caf\\u00e9 \\u2013'.encode('utf-8'))"
+        real = subprocess.run
+
+        def system_encoding(cmd, **kw):     # what subprocess does on a Windows machine when no encoding is given
+            if kw.get("text") and not kw.get("encoding"):
+                kw["encoding"] = "cp1252"
+            return real(cmd, **kw)
+        with mock.patch.object(ithildin.subprocess, "run", system_encoding):
+            self.assertEqual(ithildin._run([sys.executable, "-c", code]).stdout, "Café –")
+
+    def test_a_pandoc_that_hangs_gives_a_message(self):
+        with mock.patch.object(ithildin.subprocess, "run", side_effect=subprocess.TimeoutExpired("pandoc", 180)):
+            with self.assertRaises(SystemExit) as caught:
+                ithildin.extract_with_pandoc("x.rst")
+        self.assertIn("pandoc", str(caught.exception.code))
+
+
+class WordNotes(unittest.TestCase):
+    def docx(self, heading=True):
+        def note(tag, i, text, kind=""):
+            return f'<w:{tag} w:id="{i}"{kind}>{support.w_p(text)}</w:{tag}>'
+
+        def ref(tag, i):
+            return f'<w:p><w:r><w:t>Open daily</w:t><w:{tag}Reference w:id="{i}"/><w:t>.</w:t></w:r></w:p>'
+        path = support.tmp("regressions2", "notes.docx")
+        body = (support.w_p("Hours", outline=0) if heading else "") + ref("footnote", 7) + ref("footnote", 3) + ref("endnote", 2)
+        support.make_docx(path, body)
+        with zipfile.ZipFile(path, "a") as z:
+            for tag, notes in (("footnote", note("footnote", 0, "rule", ' w:type="separator"') + note("footnote", 3, "except holidays")
+                                + note("footnote", 7, "except on Sundays")), ("endnote", note("endnote", 2, "see annex"))):
+                z.writestr(f"word/{tag}s.xml", f'<w:{tag}s xmlns:w="{support.W_NS}">{notes}</w:{tag}s>')
+        return path
+
+    def test_notes_are_numbered_as_word_shows_them_and_can_be_found(self):
+        lines = [t for _, t in ithildin.load(self.docx()).lines]
+        self.assertEqual(lines, ["Hours", "Open daily. [^1]", "Open daily. [^2]", "Open daily. [^e1]", "Footnotes",
+                                 "[^1]: except on Sundays", "[^2]: except holidays", "Endnotes", "[^e1]: see annex"])
+        self.assertIn("1 hits", ith("find", self.docx(), "Sundays"))
+
+    def test_notes_do_not_invent_an_outline(self):
+        self.assertEqual(ithildin.load(self.docx(heading=False)).headings, [])
+
+
+class UnderlinedHeadings(unittest.TestCase):
+    def test_setext_headings_are_part_of_the_outline(self):
+        doc = ithildin.load(doc_file("setext.md", "Title\n=====\ntext\n\n1.2 Part\n--------\nmore\n"))
+        self.assertEqual([(h["title"], h["level"], h["num"]) for h in doc.headings], [("Title", 1, ""), ("1.2 Part", 2, "1.2")])
+        self.assertEqual(doc.headings[0]["gist"], "text")
+        self.assertEqual([t for _, t in doc.lines], ["Title", "=====", "text", "1.2 Part", "--------", "more"])
+
+    def test_rules_front_matter_lists_and_code_are_not_headings(self):
+        for text in ("---\ntitle: x\n---\nbody\n", "- item\n---\n", "para one\npara two\n---\n", "text\n\n---\n",
+                     "```\ncode\n----\n```\n", "| a |\n---\n", "> quote\n---\n", "text\n--\n"):
+            self.assertEqual(ithildin.extract_markdown(doc_file("s2.md", text)).headings, [], text)
+
+
+class ReviewFollowUps(unittest.TestCase):
+    """Problems an independent review found in the first version of the fixes above."""
+
+    def test_a_progress_bar_with_a_failure_count_ends_on_its_final_state(self):
+        bar = "\r".join(f"[{i}/200] running, 2 failed" for i in range(1, 201)) + "\rDone: 200 run, 198 passed"
+        view = view_of(FILL + [bar] + FILL)
+        self.assertIn("Done: 200 run", view)
+        self.assertEqual(view.count("running, 2 failed"), 1)
+        self.assertLess(len(squeeze.clean(bar + "\nnext")), 100)
+
+    def test_every_error_overwritten_on_one_line_is_shown_or_counted(self):
+        line = "\r".join(f"ERROR {name} " + name * 30 for name in ("alpha", "beta", "gamma", "delta")) + "\rok, 0 failed"
+        view = view_of(FILL + [line] + FILL)
+        for name in ("alpha", "beta", "gamma", "delta", "ok, 0 failed"):
+            self.assertIn(name, view)
+        letters = "abcdefghijklmnopqrst"
+        view = view_of(FILL + ["\r".join(f"ERROR {a} {'x' * 300}" for a in letters) + "\rok"] + FILL)
+        self.assertIn("more errors on this line", view)
+
+    def test_the_cause_in_the_middle_of_a_long_trace_is_shown(self):
+        trace = (["ERROR Servlet failed", "javax.servlet.ServletException: wrapper"]
+                 + [f"    at org.app.Filter{i}.run(Filter.java:{i})" for i in range(18)]
+                 + ["Caused by: java.sql.SQLException: password expired"]
+                 + [f"    at org.db.Pool{i}.get(Pool.java:{i})" for i in range(22)])
+        for budget in (1500, 300):
+            self.assertIn("password expired", view_of(FILL + trace + FILL, budget=budget))
+        other = [l.replace("password expired", "disk full") for l in trace]
+        view = view_of(FILL + trace + FILL + other + FILL)
+        self.assertIn("password expired", view)
+        self.assertIn("disk full", view)
+
+    def test_a_stack_frame_named_after_an_exception_is_not_an_error_of_its_own(self):
+        def block(frame):
+            return ["ERROR job failed", "java.lang.IllegalStateException: x", f"    at org.app.{frame}Exception.<init>(E.java:1)"]
+        self.assertIn("(1 distinct)", view_of(FILL + block("Foo") + FILL + block("Bar") + FILL))
+
+    def test_errors_in_unparsed_lines_and_in_records_with_a_status(self):
+        recs = [json.dumps({"log": f"INFO tick {i}", "stream": "stdout", "status": "running"}) for i in range(1000)]
+        self.assertIn("disk corrupt", view_of(recs[:500] + ["ERROR: disk corrupt, aborting"] + recs[500:], "jsonl"))
+        bad = json.dumps({"log": "ERROR disk corrupt", "stream": "stdout", "status": "running"})
+        self.assertIn("disk corrupt", view_of(recs[:500] + [bad] + recs[500:]))
+        info = [json.dumps({"level": "info", "msg": f"error budget is {i}"}) for i in range(1000)]
+        self.assertNotIn("look like errors", view_of(info))
+
+    def test_note_marks_do_not_break_up_the_text_they_belong_to(self):
+        path = support.tmp("regressions2", "marks.docx")
+
+        def split(before, after):
+            return (f'<w:p><w:r><w:t xml:space="preserve">{before}</w:t><w:footnoteReference w:id="1"/>'
+                    f'<w:t xml:space="preserve">{after}</w:t></w:r></w:p>')
+        support.make_docx(path, split("within 30 days", " of receipt") + "<w:tbl><w:tr><w:tc>" + split("100", " USD")
+                          + "</w:tc><w:tc>" + support.w_p("one") + support.w_p("two") + "</w:tc></w:tr></w:tbl>")
+        with zipfile.ZipFile(path, "a") as z:
+            z.writestr("word/footnotes.xml", f'<w:footnotes xmlns:w="{support.W_NS}"><w:footnote w:id="1">'
+                       + support.w_p("Business days.") + support.w_p("Second.") + "</w:footnote></w:footnotes>")
+        self.assertEqual([t for _, t in ithildin.load(path).lines],
+                         ["within 30 days of receipt [^1]", "| 100 USD [^1] | one two |", "Footnotes", "[^1]: Business days. Second."])
+
+    def test_text_files_and_indented_code_keep_their_underlines(self):
+        text = "REPORT\n======\n\nName  Qty\n---------\nfoo 1\n"
+        self.assertEqual([t for _, t in ithildin.load(doc_file("u.txt", text)).lines],
+                         ["REPORT", "======", "Name Qty", "---------", "foo 1"])
+        self.assertEqual(ithildin.load(doc_file("u.md", "Intro\n\n    code here\n---\nafter\n")).headings, [])
+
+    def test_a_long_script_does_not_slow_the_hook(self):
+        code = (f"import sys; sys.path.insert(0, {os.path.dirname(support.HOOK_PY)!r}); import squeeze_hook; "
+                "squeeze_hook.NARROWING.search(sys.stdin.read())")
+        for line in ("git add x\n", "A=1\n", "sudo make y \\\n"):
+            self.assertLess(seconds(code, line * 8000), 3, line)
+
+    def test_a_cache_that_cannot_be_written_does_not_stop_the_answer(self):
+        cache = os.path.dirname(support.tmp("full", "x"))
+        with mock.patch.dict(os.environ, ITHILDIN_CACHE=cache), \
+                mock.patch.object(ithildin.os, "replace", side_effect=OSError("disk full")):
+            self.assertEqual(len(ithildin.load(doc_file("full.md", "# A\ntext\n")).headings), 1)
+        self.assertEqual(os.listdir(cache), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

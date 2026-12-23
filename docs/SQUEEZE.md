@@ -9,7 +9,7 @@ Standard library only, Python 3.8 or later. Nothing is sent anywhere.
 | Input | Summary keeps | Typical size |
 |---|---|---|
 | Logs, test runs, build and install output | First and last lines, every distinct error with its stack trace and 3 lines of context, every distinct warning, counts for repeats, and the most common line patterns with counts | 1,000 to 1,500 tokens |
-| JSON and JSONL | The structure with `jq` paths, every field with its type, how often it's present, its value range or top values, the first item, and every item that looks like a failure (an `error` field, a `status` of failed, a 4xx or 5xx code) with its identifying and error fields first | 500 to 1,500 tokens |
+| JSON and JSONL | The structure with `jq` paths, every field with its type, how often it's present, its value range or top values, the first item, and every item that looks like a failure (an `error` field, a `status` of failed, a 4xx or 5xx code, or an error line in a `log`, `message` or `msg` field), one of each kind before any repeats, with its identifying and error fields first | 500 to 1,500 tokens |
 | CSV and TSV | Row and column counts, a profile per column (type, nulls, distinct values, min, max, mean, median and exact sum), rows with the wrong number of fields, a value that is 5× or more the next largest, and the first and last rows | 300 to 650 tokens |
 
 Every summary starts with one line that says it is a summary, gives the original's size, and names the file holding the full original. Lines marked `L123` are line numbers in the original, so Claude can `sed -n '120,140p'` or `grep -n` it for anything the summary leaves out.
@@ -17,7 +17,7 @@ Every summary starts with one line that says it is a summary, gives the original
 ## Guarantees
 
 - **Errors are never dropped silently.** Every distinct error message is shown with its trace, or the summary says how many more exist and how to list them.
-- **The original is never changed.** Piped input is saved to `$LEMBAS_SQUEEZE_DIR` (default `$TMPDIR/lembas-squeeze`). The folder is readable by you only, because command output can contain secrets, and each copy is deleted after `$LEMBAS_SQUEEZE_KEEP_HOURS` hours (default 24; `0` saves nothing).
+- **The original is never changed.** Piped input is saved to `$LEMBAS_SQUEEZE_DIR` (default `$TMPDIR/lembas-squeeze`). A UTF-16 file, such as PowerShell writes, also gets a saved UTF-8 copy, because `grep` can't search the original. The folder is readable by you only, because command output can contain secrets, and each copy is deleted after `$LEMBAS_SQUEEZE_KEEP_HOURS` hours (default 24; `0` saves nothing).
 - **Code, diffs and prose pass through unchanged** unless you force a type. Squeezing code would break edits.
 - **Small inputs pass through unchanged.** The default threshold is about 2,000 tokens.
 - **If squeezing fails or saves less than 30%, the input is printed unchanged.** A parser bug can never hide output.

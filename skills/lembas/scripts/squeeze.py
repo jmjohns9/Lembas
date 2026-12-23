@@ -65,20 +65,41 @@ def est_tokens(text):
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
 
+OVERWRITTEN = " \u240d "     # ␍ between the states of a line that was printed over
+
+
 def clean(text):
     """Remove terminal color codes, progress-bar redraws and a leading byte-order mark. Meaning is unchanged."""
     text = ANSI.sub("", text)
     if text.startswith("﻿"):       # written by Excel and many Windows tools; it hides JSON and renames the first CSV column
         text = text[1:]
+    if "\r" in text and "\n" not in text:      # carriage returns are the only line breaks
+        text = text.replace("\r", "\n")
     if "\r" in text:
         out = []
         for line in text.split("\n"):
             line = line.rstrip("\r")
             if "\r" in line:
-                line = line.rsplit("\r", 1)[-1]
+                # A progress bar redraws its line, so the last state is enough, but an error or warning
+                # printed in between was on screen too. States that differ only in numbers count as one.
+                *before, last = line.split("\r")
+                kept = {_error_key(p): p for p in before if _severity(p)}
+                kept.pop(_error_key(last), None)
+                line = OVERWRITTEN.join(list(kept.values()) + [last])
             out.append(line)
         text = "\n".join(out)
     return text
+
+
+def wide_encoding(raw):
+    """'utf-32' or 'utf-16' when the bytes start with that byte-order mark, else None. PowerShell's > writes UTF-16."""
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return "utf-32"
+    return "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else None
+
+
+def decode(raw):
+    return raw.decode(wide_encoding(raw) or "utf-8", "replace")
 
 
 def clip(line, limit=MAX_LINE):
@@ -189,16 +210,21 @@ ERR = re.compile(
     r"(?i)" + _ALONE_L + r"(error|errors|err|fatal|critical|crit|panic|panicked|exception|traceback|failed|failure|"
     r"denied|refused|segfault|segmentation fault|aborted|killed|oom|out of memory|unhandled|uncaught|"
     r"timed out|timeout)" + _ALONE_R +
-    r"|(?-i:[A-Za-z]+(?:Error|Exception))\b|\"\s5\d\d\s|\bHTTP/\d(?:\.\d)?\"?\s5\d\d\b"
+    r"|(?-i:[A-Za-z](?:Error|Exception))\b|\"\s5\d\d\s|\bHTTP/\d(?:\.\d)?\"?\s5\d\d\b"
 )
 WARN = re.compile(r"(?i)" + _ALONE_L + r"(warn|warning|warnings|deprecated|deprecation|retry|retrying)" + _ALONE_R +
                   r"|\"\s4\d\d\s")
 # UserWarning, ResourceWarning: named like FooError above. A separate pattern, tried only on lines that
 # contain "Warning": inside WARN it was tried at every position of every line, 9% of a log's squeeze time.
 WARNING_CLASS = re.compile(r"[A-Za-z]Warning\b")
+# The same words as ERR and WARN, looser and shorter, for the command a summary prints when it leaves some out.
+GREP_ERR = ("err|fatal|crit|panic|exception|traceback|fail|denied|refused|seg.*fault|abort|killed|oom|"
+            "out of memory|unhandled|uncaught|time(d )?out|^E  |\" 5..|HTTP/[0-9.]+\"? 5")
+GREP_WARN = "warn|deprecat|retry|\" 4.."
 NOT_ERR = re.compile(
     r"(?i)\b(0|no) (errors?|failures?|failed)\b|\berrors?\s*[=:]\s*0\b|\bfailed\s*[=:]\s*0\b|\bwithout errors?\b"
 )
+FRAME = re.compile(r"^\s+(?:at\s|File \")")
 CONT = re.compile(
     r"^(\s+at\s|\s+File \"|\s+\.\.\.\s*\d+ more|Caused by:|Traceback \(|\s{2,}\S|\t\S|"
     r"[A-Za-z_][\w.]*(Error|Exception)(:|$)|During handling|The above exception)"
@@ -206,14 +232,14 @@ CONT = re.compile(
 NORM = [
     (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?"), "<ts>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<id>"),
-    (re.compile(r"\b[a-z][\w+.-]*://\S+", re.I), "<url>"),
+    (re.compile(r"\b[a-z][\w+.-]{0,30}://\S+", re.I), "<url>"),   # bounded: * is quadratic on "a.a.a.a..."
     (re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b"), "<ip>"),
 ]
 _WORD = re.compile(r"^[A-Za-z_'\"()\[\]<>]+[:,;.]?$")
 _VAR = re.compile(r"[\d@%=]")  # tokens with digits, @, % or = vary between lines; routes like /api/cart don't
 
 
-def template(line):
+def template(line, limit=160):
     """Reduce a log line to its pattern: variable tokens (numbers, paths, ids, k=v values) become <*>."""
     for rx, rep in NORM:
         line = rx.sub(rep, line)
@@ -227,7 +253,7 @@ def template(line):
             continue
         else:
             out.append("<*>")
-    return " ".join(out)[:160]
+    return " ".join(out)[:limit]
 
 
 PYTEST_E = re.compile(r"^E\s{2,}\S")
@@ -237,10 +263,12 @@ def _error_key(line):
     """Grouping key for error lines: keep file paths and words, vary only numbers and ids."""
     for rx, rep in NORM:
         line = rx.sub(rep, line)
-    return re.sub(r"\d+", "<n>", line).strip()[:200]
+    return re.sub(r"\d+", "<n>", line).strip()
 
 
 def _severity(line):
+    if OVERWRITTEN in line:
+        return max(map(_severity, line.split(OVERWRITTEN)))
     if PYTEST_E.match(line):
         return 2
     if ERR.search(line) and not NOT_ERR.search(line):
@@ -248,6 +276,33 @@ def _severity(line):
     if WARN.search(line) or ("Warning" in line and WARNING_CLASS.search(line)):
         return 1
     return 0
+
+
+def _distinct_errors(pairs):
+    """{key: [position of the first, count]} for the error lines among (position, line) pairs."""
+    found = {}
+    for k, line in pairs:
+        if _severity(line) == 2:
+            found.setdefault(_error_key(line), [k, 0])[1] += 1
+    return found
+
+
+def clip_event(line, limit=MAX_LINE):
+    """clip() for an error or warning: when what makes it one lies past the limit, show that part too."""
+    if len(line) <= limit:
+        return line
+    if OVERWRITTEN in line:
+        *states, last = line.split(OVERWRITTEN)
+        more = [f"[{len(states) - 8} more errors on this line]"] if len(states) > 8 else []
+        return OVERWRITTEN.join([clip_event(s, limit) for s in states[:8]] + more + [clip_event(last, limit)])
+    m = ERR.search(line) or WARN.search(line)
+    if m is None or m.end() <= limit:
+        return clip(line, limit)
+    head = limit // 3
+    start = max(head, m.start() - 20)
+    end = start + limit - head
+    tail = f"…[+{len(line) - end} chars]" if end < len(line) else ""
+    return f"{line[:head]}…[{start - head} chars]…{line[start:end]}{tail}"
 
 
 def squeeze_log(text, budget):
@@ -262,7 +317,15 @@ def squeeze_log(text, budget):
     # Group error events (an error line plus its stack trace) and warnings by template.
     events = {}   # template -> dict(first=(start, end), count, last, sev)
     order = []
+    nested = set()   # keys of the errors inside a block that is shown
     event_lines = set()
+
+    def is_event(k):       # a stack frame inside a class called FooException is not an error of its own
+        return sev[k] and not FRAME.match(lines[k])
+
+    def event_key(k):
+        return sev[k], _error_key(lines[k]) if sev[k] == 2 else template(lines[k], None)
+
     i = 0
     while i < n:
         if sev[i]:
@@ -271,7 +334,7 @@ def squeeze_log(text, budget):
                 while j < n and j - start < 60 and CONT.match(lines[j]):
                     j += 1
             event_lines.update(range(start, j))
-            key = (sev[i], _error_key(lines[i]) if sev[i] == 2 else template(lines[i]))
+            key = event_key(i)
             ev = events.get(key)
             if ev is None:
                 # Keep up to 3 lines before the first occurrence: they usually show what led to it.
@@ -281,9 +344,16 @@ def squeeze_log(text, budget):
                     pre -= 1
                 events[key] = {"first": (start, j - 1), "pre": pre, "count": 1, "last": start, "sev": sev[i]}
                 order.append(key)
+                nested.update(event_key(k) for k in range(start + 1, j) if is_event(k))
             else:
                 ev["count"] += 1
                 ev["last"] = start
+                # Only the first block is shown, so an error this one adds needs an entry of its own.
+                for k in range(start + 1, j):
+                    sub = event_key(k) if is_event(k) else None
+                    if sub and sub not in nested and sub not in events:
+                        events[sub] = {"first": (k, k), "pre": k, "count": 1, "last": k, "sev": sev[k]}
+                        order.append(sub)
             i = j
         else:
             i += 1
@@ -306,8 +376,18 @@ def squeeze_log(text, budget):
             span = list(range(s, e + 1))
             if len(span) > trace_cap:
                 keep_head = trace_cap // 2
+                middle = span[keep_head:-(trace_cap - keep_head)]
                 span = span[:keep_head] + span[-(trace_cap - keep_head):]
-                notes[span[keep_head - 1]] = f"      …[{e - s + 1 - trace_cap} trace lines omitted]"
+                # "Caused by: ..." often sits in the middle, and it is the line that matters most.
+                known = {event_key(k) for k in span}
+                causes = {}
+                for k in middle:
+                    if is_event(k) and event_key(k) not in known:
+                        causes.setdefault(event_key(k), k)
+                room = max(3, trace_cap // 3)
+                left = f", {len(causes) - room} of them distinct errors" if len(causes) > room else ""
+                notes[span[keep_head - 1]] = f"      …[{len(middle) - min(len(causes), room)} trace lines omitted{left}]"
+                span = sorted(span + list(causes.values())[:room])
             shown.update(span)
             if ev["count"] > 1:
                 notes[span[-1]] = (notes.get(span[-1], "") + "\n" if span[-1] in notes else "") + \
@@ -315,16 +395,16 @@ def squeeze_log(text, budget):
         hidden_err = len(errs) - min(len(errs), max_err)
         hidden_warn = len(warns) - min(len(warns), max_warn)
         if hidden_err:
-            extra.append(f"[{hidden_err} more distinct error messages not shown: grep -n -i -E 'error|exception|fail' the original]")
+            extra.append(f"[{hidden_err} more distinct error messages not shown: grep -n -i -E '{GREP_ERR}' the original]")
         if hidden_warn:
-            extra.append(f"[{hidden_warn} more distinct warnings not shown]")
+            extra.append(f"[{hidden_warn} more distinct warnings not shown: grep -n -i -E '{GREP_WARN}' the original]")
 
         out = []
         prev = -1
         for k in sorted(shown):
             if k > prev + 1:
                 out.append(f"  … L{prev + 2}–L{k}: {k - prev - 1} lines collapsed (see summary below)")
-            out.append(f"L{k + 1} {clip(lines[k])}")
+            out.append(f"L{k + 1} {clip_event(lines[k]) if sev[k] else clip(lines[k])}")
             if k in notes:
                 out.append(notes[k])
             prev = k
@@ -369,6 +449,7 @@ def squeeze_log(text, budget):
 # --------------------------------------------------------------------------- JSON
 
 ERR_KEYS = {"error", "errors", "err", "exception", "failure", "fault", "stacktrace", "stack_trace"}
+TEXT_KEYS = {"log", "message", "msg", "line", "_unparsed_line"}      # fields that hold a log line
 STATUS_KEYS = re.compile(r"(?i)^(status|state|result|level|severity|conclusion|outcome|health)$")
 CODE_KEYS = re.compile(r"(?i)^(status_?code|http_?status|code|status)$")
 BAD_VALUE = re.compile(r"(?i)\b(error|fail(ed|ure)?|fatal|critical|denied|timeout|timed.out|cancel(l)?ed|unhealthy|down)\b")
@@ -408,16 +489,35 @@ def _key_roles(key):
     return leaf.lower() in ERR_KEYS, bool(STATUS_KEYS.match(leaf)), bool(CODE_KEYS.match(leaf))
 
 
+@lru_cache(maxsize=4096)
+def _is_text_key(key):
+    return key.rsplit(".", 1)[-1].lower() in TEXT_KEYS
+
+
 def _is_bad_flat(flat):
+    has_level, texts = False, []
     for k, v in flat.items():
         is_err, is_status, is_code = _key_roles(k)
+        has_level = has_level or (is_status and k.rsplit(".", 1)[-1].lower() in ("level", "severity"))
+        if isinstance(v, str) and _is_text_key(k):
+            texts.append(v)
         if is_err and v not in (None, "", [], {}, False, 0):
             return True
         if is_status and isinstance(v, str) and BAD_VALUE.search(v):
             return True
         if is_code and isinstance(v, int) and not isinstance(v, bool) and 400 <= v <= 599:
             return True
-    return False
+    # Container logs hold a whole log line in one field. A record that states its own level is taken at its word.
+    if has_level:
+        return False
+    # One search over the whole text rules most records out, before the slower check line by line.
+    return any(_severity(line) == 2 for v in texts if ERR.search(v) or v.startswith("E  ") or "\nE  " in v
+               for line in v.split("\n"))
+
+
+def _failure_kind(flat):
+    """What a failing item says went wrong, with numbers and ids left out, so repeats can be told from new failures."""
+    return tuple((k, _error_key(str(v))) for k, v in flat.items() if any(_key_roles(k)) or _is_text_key(k))
 
 
 def _bad_repr(item, limit):
@@ -491,18 +591,19 @@ def _array_facts(arr, cache):
     for both its fields and the failure check, and each field's values are gathered in one pass."""
     if id(arr) in cache:
         return cache[id(arr)]
-    flats, bad = [], []
+    flats, bad, kinds = [], [], {}
     for i, x in enumerate(arr):
         if isinstance(x, dict):
             flat = _flatten(x)
             flats.append(flat)
             if _is_bad_flat(flat):
                 bad.append(i)
+                kinds.setdefault(_failure_kind(flat), i)
     values = {}   # field -> its values, in item order; keys in order of first appearance
     for flat in flats:
         for k, v in flat.items():
             values.setdefault(k, []).append(v)
-    cache[id(arr)] = flats, values, bad
+    cache[id(arr)] = flats, values, bad, list(kinds.values())
     return cache[id(arr)]
 
 
@@ -551,8 +652,15 @@ def _render_array(arr, path, depth, L, out, ind, label, cache):
             out.append(f"{pad}{name}[{', '.join(_fmt(x, L['str']) for x in arr)}]")
         else:
             out.append(f"{pad}{name}array[{n}] at {path or '.'}: {_field_summary(arr, n, L['str'])}")
+            if id(arr) not in cache:
+                cache[id(arr)] = _distinct_errors((i, x) for i, x in enumerate(arr) if isinstance(x, str))
+            found = cache[id(arr)]
+            if found:
+                out.append(f"{pad}  strings that look like errors: {sum(c for _, c in found.values())} ({len(found)} distinct)")
+                for i, _ in list(found.values())[: L["bad"]]:
+                    out.append(f"{pad}  [{i}] {clip_event(arr[i], L['line'])}")
         return
-    flats, values, bad = _array_facts(arr, cache)
+    flats, values, bad, kinds = _array_facts(arr, cache)   # kinds: the first item of each distinct failure
     out.append(f"{pad}{name}array[{n}] of {'objects' if len(flats) == n else 'mixed'} at {path or '.'}")
     pad2 = pad + "  "
     if flats and depth < L["depth"] + 1:
@@ -582,8 +690,14 @@ def _render_array(arr, path, depth, L, out, ind, label, cache):
         out.append(f"{pad2}[0]:")
         _render_json(arr[0], f"{path}[0]", depth + 1, L, out, ind + 2, cache)
     if bad:
-        out.append(f"{pad2}items that look like errors or failures: {len(bad)} (indexes {', '.join(map(str, bad[:12]))}{'…' if len(bad) > 12 else ''})")
-        for i in bad[: L["bad"]]:
+        # One item of each distinct failure comes first, so a common failure cannot crowd out a rare one.
+        picked = kinds[: L["bad"]]
+        if len(picked) < L["bad"]:
+            seen = set(picked)
+            picked = sorted(picked + [i for i in bad[: 2 * L["bad"]] if i not in seen][: L["bad"] - len(picked)])
+        distinct = f"{len(kinds)} distinct, " if 1 < len(kinds) and len(bad) > len(picked) else ""
+        out.append(f"{pad2}items that look like errors or failures: {len(bad)} ({distinct}indexes {', '.join(map(str, bad[:12]))}{'…' if len(bad) > 12 else ''})")
+        for i in picked:
             out.append(f"{pad2}  [{i}] {_bad_repr(arr[i], L['line'])}")
     if n > 1 and L["samples"]:
         out.append(f"{pad2}[{n - 1}] {clip(json.dumps(arr[-1], ensure_ascii=False), L['line'])}")
@@ -726,10 +840,12 @@ def squeeze_csv(text, budget):
     delim = _csv_shape(lines) or ","
     reader = csv.reader(io.StringIO(text), delimiter=delim)
     rows, line_nos = [], []
+    start = 1       # the line the next row starts on; line_num is the one the last row ended on
     for row in reader:
         if row:
             rows.append(row)
-            line_nos.append(reader.line_num)
+            line_nos.append(start)
+        start = reader.line_num + 1
     if len(rows) < 2:
         raise ValueError("not enough rows")
     try:
@@ -795,6 +911,16 @@ def squeeze_csv(text, budget):
 def squeeze_text(text, budget):
     lines = text.split("\n")
     n = len(lines)
+    # The middle is left out, so list the errors in it: the first of each kind, in at most a third of the budget.
+    found = _distinct_errors(enumerate(lines))
+    listed, room = [], budget // 3
+    for k, count in found.values():
+        entry = f"L{k + 1} {clip_event(lines[k], 200)}" + (f" [{count}× in total]" if count > 1 else "")
+        room -= est_tokens(entry)
+        if room < 0:
+            break
+        listed.append((k, entry))
+    budget -= sum(est_tokens(e) for _, e in listed)
     head_n = max(20, budget // 20)
     tail_n = max(20, budget // 20)
     while head_n > 5 and est_tokens("\n".join(lines[:head_n] + lines[-tail_n:])) > budget:
@@ -802,6 +928,12 @@ def squeeze_text(text, budget):
     out = [f"L{k + 1} {clip(lines[k])}" for k in range(min(head_n, n))]
     if n > head_n + tail_n:
         out.append(f"  … L{head_n + 1}–L{n - tail_n}: {n - head_n - tail_n:,} lines not shown")
+        inside = [e for k, e in listed if head_n <= k < n - tail_n]
+        if inside:
+            out.append("  lines among them that look like errors:")
+            out += ["  " + e for e in inside]
+        if len(found) > len(listed):
+            out.append(f"  [{len(found) - len(listed)} more distinct error messages not shown]")
     out += [f"L{k + 1} {clip(lines[k])}" for k in range(max(head_n, n - tail_n), n)]
     return "\n".join(out), f"{n:,} lines, head and tail only"
 
@@ -893,12 +1025,21 @@ def _store(text, path):
     # Command output can contain secrets, so the cache is readable by the current user only, and each
     # copy is deleted after keep_hours(). Saving the same output again restarts its clock.
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    if os.path.exists(path):
+    if os.path.isfile(path) and not os.path.islink(path):
         os.utime(path)
     else:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
+        # Written under another name and moved into place, so a full disk or a second process saving the
+        # same output cannot leave half a copy, and a symlink in the way is replaced, not followed. The
+        # temporary name has the form _prune() knows, so a copy left by a killed process still expires.
+        tmp = os.path.join(os.path.dirname(path), os.urandom(6).hex() + ".txt")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as fh:
+                fh.write(text)
+            os.replace(tmp, path)
+        except BaseException:
+            os.remove(tmp)
+            raise
     _prune(os.path.dirname(path), keep_hours())
     return path
 
@@ -943,7 +1084,7 @@ def squeeze(text, name=None, kind="auto", budget=DEFAULT_BUDGET, threshold=DEFAU
                     try:
                         recs.append(json.loads(l))
                     except ValueError:
-                        recs.append({"_unparsed_line": l[:200]})
+                        recs.append({"_unparsed_line": clip_event(l, 200)})
             body, facts = squeeze_json(recs, budget, "jsonl")
         elif kind == "csv":
             body, facts = squeeze_csv(text, budget)
@@ -1027,7 +1168,9 @@ def main(argv=None):
             _write(sys.stderr, f"squeeze: cannot read {args.file}: {exc.strerror or exc}\n")
             return 2
         name, original = args.file, os.path.abspath(args.file)
-    text = raw.decode("utf-8", "replace")
+    text = decode(raw)
+    if wide_encoding(raw):
+        original = None     # grep and sed cannot search the file itself, so point at a UTF-8 copy
     # A forced --type always gets a summary: squeeze() applies its code-and-prose guard only in auto mode.
     view, info = squeeze(text, name, args.type, args.budget, args.threshold, original)
     out = view if view is not None else clean(text)

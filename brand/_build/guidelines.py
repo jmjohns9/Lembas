@@ -207,6 +207,7 @@ header.top nav a:hover {{ color: var(--text); }}
 .tile.white {{ background: #fff; border-color: #d9dcd8; }}
 .tile.black {{ background: #000; border-color: #000; }}
 .cap {{ font: 500 12px/1.4 var(--mono); color: var(--quiet); margin-top: 10px; }}
+.tile.light .cap {{ color: var(--moss); }}   /* the tile stays light in dark mode */
 .concept p {{ color: var(--quiet); font-size: 15px; }}
 .concept.rejected .tile {{ opacity: .72; }}
 .tag {{ font: 500 11px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 4px 7px; border-radius: 4px; border:1px solid currentColor; white-space: nowrap; vertical-align: 2px; }}
@@ -224,6 +225,7 @@ th {{ font: 500 11.5px var(--mono); letter-spacing: .06em; text-transform: upper
 td.num {{ font-family: var(--mono); font-variant-numeric: tabular-nums; }}
 .pair {{ display:inline-flex; width: 44px; height: 30px; align-items:center; justify-content:center; border-radius: 6px; font: 600 15px var(--sans); border:1px solid rgba(127,127,127,.25); }}
 .scroll {{ overflow-x:auto; }}
+.scroll:focus-visible, pre:focus-visible {{ outline: 2px solid var(--accent); outline-offset: 2px; }}
 .misuse {{ margin:0; }}
 .misuse .tile {{ min-height: 140px; }}
 .misuse figcaption {{ font-size: 14px; margin-top: 10px; display:flex; gap:8px; }}
@@ -333,11 +335,11 @@ footer {{ margin-top: 120px; padding-top: 24px; border-top: 1px solid var(--rule
   <div class="swatches" style="margin-top:24px">{swatches()}</div>
 
   <h3 style="margin-top:44px">Contrast, light surfaces</h3>
-  <div class="scroll"><table><thead><tr><th>Sample</th><th>Pair</th><th>Ratio</th><th>WCAG</th></tr></thead><tbody>{contrast_rows(LIGHT_PAIRS)}</tbody></table></div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Contrast, light surfaces"><table><thead><tr><th>Sample</th><th>Pair</th><th>Ratio</th><th>WCAG</th></tr></thead><tbody>{contrast_rows(LIGHT_PAIRS)}</tbody></table></div>
   <h3 style="margin-top:32px">Contrast, dark surfaces</h3>
-  <div class="scroll"><table><thead><tr><th>Sample</th><th>Pair</th><th>Ratio</th><th>WCAG</th></tr></thead><tbody>{contrast_rows(DARK_PAIRS)}</tbody></table></div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Contrast, dark surfaces"><table><thead><tr><th>Sample</th><th>Pair</th><th>Ratio</th><th>WCAG</th></tr></thead><tbody>{contrast_rows(DARK_PAIRS)}</tbody></table></div>
   <h3 style="margin-top:32px">Never for text</h3>
-  <div class="scroll"><table><thead><tr><th>Sample</th><th>Pair</th><th>Ratio</th><th>Use</th></tr></thead><tbody>{contrast_rows(NEVER_PAIRS, False)}</tbody></table></div>
+  <div class="scroll" tabindex="0" role="region" aria-label="Never for text"><table><thead><tr><th>Sample</th><th>Pair</th><th>Ratio</th><th>Use</th></tr></thead><tbody>{contrast_rows(NEVER_PAIRS, False)}</tbody></table></div>
   <p style="margin-top:12px;color:var(--quiet);font-size:14px">AA needs 4.5:1 for body text and 3:1 for large text (24 px, or 18.7 px bold). Ratios are computed from the hex values with the WCAG 2.2 formula.</p>
 </section>
 
@@ -436,16 +438,16 @@ footer {{ margin-top: 120px; padding-top: 24px; border-top: 1px solid var(--rule
     <div><picture><source media="(prefers-color-scheme: dark)" srcset="readme/hero-dark.svg"><img src="readme/hero-light.svg" alt="README hero banner" width="640"></picture><div class="cap">readme/hero-light.svg and hero-dark.svg</div></div>
   </div>
   <h3 style="margin-top:32px">README hero</h3>
-  <pre><code>&lt;picture&gt;
+  <pre tabindex="0" role="region" aria-label="README hero code"><code>&lt;picture&gt;
   &lt;source media="(prefers-color-scheme: dark)" srcset="brand/readme/hero-dark.svg"&gt;
   &lt;source media="(prefers-color-scheme: light)" srcset="brand/readme/hero-light.svg"&gt;
   &lt;img alt="Lembas: a Claude skill for short, dense engineering answers." src="brand/readme/hero-light.svg" width="100%"&gt;
 &lt;/picture&gt;</code></pre>
   <h3 style="margin-top:28px">Badges</h3>
   <p>Shields.io always draws badge text in white, so badge values use Gilt, Lórien Green and Starlight only. Ready-to-paste Markdown is in <a href="badges.md">badges.md</a>.</p>
-  <pre><code>[![Release](https://img.shields.io/github/v/release/jmjohns9/lembas?style=flat-square&amp;labelColor=0E1719&amp;color=7D5F16)](https://github.com/jmjohns9/lembas/releases/latest)</code></pre>
+  <pre tabindex="0" role="region" aria-label="Badge code"><code>[![Release](https://img.shields.io/github/v/release/jmjohns9/lembas?style=flat-square&amp;labelColor=0E1719&amp;color=7D5F16)](https://github.com/jmjohns9/lembas/releases/latest)</code></pre>
   <h3 style="margin-top:28px">Files</h3>
-  <div class="scroll"><table>
+  <div class="scroll" tabindex="0" role="region" aria-label="Files"><table>
     <tr><td><code>logo/</code></td><td>Marks, wordmarks and lockups for Lembas and Ithildin in <code>color</code>, <code>color-dark</code>, <code>black</code> and <code>white</code>; small marks for 32 px and below; construction diagram; family pair</td></tr>
     <tr><td><code>icons/</code></td><td>favicon.svg and .ico (16, 32, 48), apple-touch-icon-180.png, icon-512.png, github-avatar-500.png</td></tr>
     <tr><td><code>social/</code></td><td>og-image.svg and .png</td></tr>

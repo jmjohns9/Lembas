@@ -370,3 +370,39 @@ Things that looked wrong on reading and turned out fine when run. Recorded so th
 | `_gist` cuts sentences at abbreviations such as "Fig." | "See Fig. 3 for the layout." is kept whole, because the next character is not a capital. Did not reproduce. |
 | Brand assets might be out of sync with their build scripts | All 46 SVG, HTML and Markdown outputs regenerate byte-for-byte. The 60 PNG files also regenerate byte-for-byte with the library versions they were made with, now pinned in `brand/_build/requirements.txt`. The latest releases (resvg-py 0.5.0, Pillow 13.0.0, uharfbuzz 0.57.0, fonttools 4.68.0) change up to 0.78% of an image's pixels, along edges and text. |
 | "Python 3.8+" might be untrue | `tests/test_squeeze.py` passes on 3.8.20, and `ithildin.py map` runs on it. |
+
+## Second review
+
+A review of the whole code again at `0ba3f38` (2.3.0), carried out on 2026-12-22. It looked for ways an answer could be wrong or incomplete without saying so. Every finding was reproduced first, and has a test in `tests/test_regressions_2.py` named after it that failed before its fix. All are fixed. Line numbers refer to 2.3.0.
+
+| ID | Severity | Where | Problem |
+|---|---|---|---|
+| I-46 | High | `squeeze.py:274` | Repeated error block with a different nested error: the new error is dropped. |
+| I-47 | High | `squeeze.py:78` | Text before a carriage return is discarded, errors included; CR-only files keep one line. |
+| I-48 | High | `squeeze_hook.py:46` | `git git git ...` or a similar command: hook regex takes exponential time. |
+| I-49 | High | `ithildin.py:1101` | A line longer than `--max-tokens`: read prints nothing and says to retry the same line. |
+| I-50 | High | `ithildin.py:1157` | Match past character 240 of a line: find prints the line without the match. |
+| I-51 | Medium | `squeeze.py:240`, `squeeze.py:230` | Errors that differ only after 200 characters are merged as repeats. |
+| I-52 | Medium | `squeeze.py:327` | Error text past character 300 of a line is clipped away. |
+| I-53 | Medium | `squeeze.py:1030`, `ithildin.py:509` | UTF-16 files (PowerShell >) read as noise. |
+| I-54 | Medium | `squeeze.py:804`, `squeeze.py:553`, `squeeze.py:411` | Errors in unrecognised text, JSON string arrays, log/message fields not surfaced. |
+| I-55 | Medium | `squeeze.py:899`, `ithildin.py:909` | Concurrent saves pass output through; half-written copies trusted; planted symlink overwritten. |
+| I-56 | Medium | `squeeze.py:192`, `squeeze.py:209` | Quadratic regexes on long unbroken lines. |
+| I-57 | Medium | `ithildin.py:365` | XML entities expand past the 100 MB limit on older Python. |
+| I-58 | Medium | `ithildin.py:1073` | Repeated section number: read silently returns the first. |
+| I-59 | Medium | `ithildin.py:524` | Fences longer than three characters end early; code comments become headings. |
+| I-60 | Medium | `ithildin.py:561` | HTML `<pre>` joined on one line; text starting with # becomes a heading. |
+| I-61 | Low | `squeeze.py:732` | CSV rows with quoted newlines numbered by their last line. |
+| I-62 | Low | `squeeze.py:318` | Hint for hidden errors does not find most error words. |
+| I-63 | Medium | `ithildin.py:90` | `pdftotext` and `pandoc` output decoded with system encoding; pandoc timeout tracebacks. |
+
+An independent review of these fixes then found six problems in them, three of them new. They are fixed too; their tests are in `ReviewFollowUps` in the same file.
+
+Checked and cleared:
+
+| Suspicion | Result |
+|---|---|
+| The rewritten hook pattern (I-48) might treat some commands differently | Same answer as the old pattern on all but 51 of 60,000 random commands. In the samples looked at, the old pattern had joined words across a line break, so the new answer is the right one. |
+| The fixes might slow the tools down | Logs, CSV, Markdown, HTML and the hook: within 10% of 2.3.0. JSON records with a `log` or `msg` field: 303 ms against 230 ms, and 262 ms against 166 ms, for 60,000 records, the cost of checking that text. |
+
+Not done: PowerPoint speaker notes are not read, and the map does not say so.

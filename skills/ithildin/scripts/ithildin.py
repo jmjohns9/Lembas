@@ -87,7 +87,8 @@ class Doc:
 
 
 def _run(cmd, timeout=180):
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    # pdftotext and pandoc write UTF-8. Without naming it, Python would use the system code page on Windows.
+    return subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
 def _pdf_reader(path):
@@ -331,8 +332,10 @@ def _pdf_outline(doc, reader=None):
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
-def _docx_text(el):
-    out = []
+def _docx_text(el, notes=None):
+    """The text of `el`. `notes` maps note references to their marks, which go at the end: in place, "30 days[^1] of
+    receipt" could no longer be found as "30 days of receipt". Without `notes` they are left out."""
+    out, marks = [], []
     for node in el.iter():
         tag = node.tag
         if tag == W + "t" and node.text:
@@ -341,7 +344,42 @@ def _docx_text(el):
             out.append("\t")
         elif tag in (W + "br", W + "cr"):
             out.append(" ")
-    return "".join(out)
+        elif notes and tag in _DOCX_NOTES:
+            marks.append(notes.get((tag, node.get(W + "id")), ""))
+        elif tag == W + "p":
+            out.append(" ")         # paragraphs in one cell or note are separate words
+    return "".join(out) + (" " + "".join(marks) if marks else "")
+
+
+# reference element -> (the part holding the notes, one note, heading, prefix of its marks)
+_DOCX_NOTES = {W + "footnoteReference": ("word/footnotes.xml", W + "footnote", "Footnotes", ""),
+               W + "endnoteReference": ("word/endnotes.xml", W + "endnote", "Endnotes", "e")}
+
+
+def _docx_marks(body):
+    """{(reference tag, id): "[^1]"}. Word numbers notes by where they are referred to, not by id."""
+    marks, count = {}, {}
+    for node in body.iter():
+        key = node.tag, node.get(W + "id")
+        if node.tag in _DOCX_NOTES and key not in marks:
+            count[node.tag] = count.get(node.tag, 0) + 1
+            marks[key] = f"[^{_DOCX_NOTES[node.tag][3]}{count[node.tag]}]"
+    return marks
+
+
+def _add_docx_notes(doc, z, marks):
+    """Footnotes, then endnotes, after the text, each under a heading if the document has headings."""
+    for ref, (part, tag, title, _) in _DOCX_NOTES.items():
+        if part not in z.namelist():
+            continue
+        text = {n.get(W + "id"): norm(_docx_text(n)) for n in _zip_xml(z, part).iter(tag)}
+        found = [(mark, text[i]) for (r, i), mark in marks.items() if r == ref and text.get(i)]
+        if found and doc.headings:
+            doc.headings.append({"line": len(doc.lines), "level": min(h["level"] for h in doc.headings), "num": "", "title": title})
+        if found:
+            doc.add(title)
+        for mark, note in found:
+            doc.add(f"{mark}: {note}")
 
 
 # Word wraps content controls (form fields, template placeholders, generated contents lists) and
@@ -375,21 +413,39 @@ def _zip_read(z, name):
     return z.read(name)
 
 
+def _zip_xml(z, name):
+    """A part parsed as XML. Office programs never write a document type declaration; a file that has one can
+    define entities that expand far past the limits _zip_read checks, so it is refused."""
+    data = _zip_read(z, name)
+    if b"<!DOCTYPE" in data or b"<!DOCTYPE" in data.replace(b"\x00", b""):     # the second for UTF-16
+        raise ValueError(f"{name} declares XML entities, which Word and PowerPoint never write")
+    return ET.fromstring(data)
+
+
 def extract_docx(path):
     doc = Doc(path, "Word document")
     with zipfile.ZipFile(path) as z:
-        body = ET.fromstring(_zip_read(z, "word/document.xml")).find(W + "body")
+        body = _zip_xml(z, "word/document.xml").find(W + "body")
         styles = {}
         if "word/styles.xml" in z.namelist():
-            for st in ET.fromstring(_zip_read(z, "word/styles.xml")).iter(W + "style"):
+            for st in _zip_xml(z, "word/styles.xml").iter(W + "style"):
                 sid = st.get(W + "styleId")
                 name = st.find(W + "name")
                 lvl = st.find(f"{W}pPr/{W}outlineLvl")
                 styles[sid] = ((name.get(W + "val") if name is not None else sid) or "",
                                int(lvl.get(W + "val")) + 1 if lvl is not None else None)
+        marks = _docx_marks(body)
+        _docx_body(doc, body, styles, marks)
+        _add_docx_notes(doc, z, marks)
+    if doc.headings:
+        doc.outline_source = "Word heading styles"
+    return doc
+
+
+def _docx_body(doc, body, styles, marks):
     for child in _docx_children(body, (W + "p", W + "tbl")):
         if child.tag == W + "p":
-            text = norm(_docx_text(child))
+            text = norm(_docx_text(child, marks))
             if not text:
                 continue
             level = None
@@ -409,6 +465,7 @@ def extract_docx(path):
                     elif slvl:
                         level = slvl
             if level and level <= 9 and len(text) <= 200:
+                text = norm(_docx_text(child))      # a heading is looked up by its title, so no note marks
                 m = re.match(r"^(\d+(?:\.\d+)*)\.?\s+", text)
                 doc.headings.append({"line": len(doc.lines), "level": level,
                                      "num": m.group(1) if m else "", "title": text})
@@ -416,12 +473,9 @@ def extract_docx(path):
         elif child.tag == W + "tbl":
             rows = []
             for tr in _docx_children(child, (W + "tr",)):   # not .iter(): a nested table's rows are inside a cell
-                cells = [norm(_docx_text(tc)) for tc in _docx_children(tr, (W + "tc",))]
+                cells = [norm(_docx_text(tc, marks)) for tc in _docx_children(tr, (W + "tc",))]
                 rows.append(cells)
             _add_table(doc, rows)
-    if doc.headings:
-        doc.outline_source = "Word heading styles"
-    return doc
 
 
 def _add_table(doc, rows, page=None):
@@ -453,8 +507,8 @@ def _slide_order(z, names):
     """
     by_number = sorted(names, key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1]).group(1)))
     try:
-        rels = ET.fromstring(_zip_read(z, "ppt/_rels/presentation.xml.rels"))
-        listed = ET.fromstring(_zip_read(z, "ppt/presentation.xml")).iter(PML + "sldId")
+        rels = _zip_xml(z, "ppt/_rels/presentation.xml.rels")
+        listed = _zip_xml(z, "ppt/presentation.xml").iter(PML + "sldId")
     except (KeyError, ET.ParseError):
         return by_number
     targets = {r.get("Id"): r.get("Target") or "" for r in rels}
@@ -472,7 +526,7 @@ def extract_pptx(path):
     with zipfile.ZipFile(path) as z:
         names = _slide_order(z, [n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)])
         for i, name in enumerate(names, 1):
-            root = ET.fromstring(_zip_read(z, name))
+            root = _zip_xml(z, name)
             title_done = False
             for sp in root.iter("{http://schemas.openxmlformats.org/presentationml/2006/main}sp"):
                 is_title = any(ph.get("type") in ("title", "ctrTitle")
@@ -495,21 +549,38 @@ def extract_pptx(path):
     return doc
 
 
-MD_FENCE = re.compile(r"^\s*(```|~~~)")
+MD_FENCE = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})\s*(.*)$")   # ```x``` on one line is inline code
 MD_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}")
 # A closing run of #s counts only after a space, so "C#" keeps its #.
 MD_HEADING = re.compile(r"^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$")
+MD_UNDERLINE = re.compile(r"^ {0,3}(={3,}|-{3,})$")        # the line above it is a heading
+MD_NOT_TITLE = re.compile(r"^\s*([-*+>|#]|\d+[.)]\s|```|~~~|    )")
 SECTION_NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+")
+
+
+def _encoding(raw):
+    """The encoding a text file's byte-order mark names; UTF-8 without one."""
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return "utf-32"
+    # utf-8-sig drops a leading byte-order mark, which would otherwise hide a first-line heading.
+    return "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+
+
+def _read_text(path):
+    with open(path, "rb") as f:
+        raw = f.read()
+    return raw.decode(_encoding(raw), "replace")
 
 
 def extract_markdown(path, text=None, kind="Markdown"):
     doc = Doc(path, kind)
     if text is None:
-        # utf-8-sig drops a leading byte-order mark, which would otherwise hide a first-line heading.
-        with open(path, encoding="utf-8-sig", errors="replace") as f:
-            text = f.read()
-    fence = False
+        text = _read_text(path)
+    fence = ""            # the marker of the open code fence, if any
     pending = []          # rows of a Markdown table being read
+    para = 0              # how many lines the paragraph being read has so far
+    above = ""            # the line before, with its indentation
+    front_matter = False
 
     def flush_table():
         rows = [[norm(c) for c in r.strip().strip("|").split("|")] for r in pending
@@ -518,12 +589,32 @@ def extract_markdown(path, text=None, kind="Markdown"):
         if rows:
             _add_table(doc, rows)
 
-    for raw in text.splitlines():
+    for number, raw in enumerate(text.splitlines()):
         line = raw.rstrip()
-        if MD_FENCE.match(line):
-            fence = not fence
+        if line == "---" and (number == 0 or front_matter):    # settings between two rules at the top of the file
+            front_matter = not front_matter
+            para = 0
+            doc.add(line)
+            continue
+        m = MD_UNDERLINE.match(line)
+        if m and para == 1 and doc.lines and not fence and not front_matter and not MD_NOT_TITLE.match(above):
+            title = doc.lines[-1][1]
+            n = SECTION_NUMBER.match(title)
+            doc.headings.append({"line": len(doc.lines) - 1, "level": 1 if m.group(1)[0] == "=" else 2,
+                                 "num": n.group(1) if n else "", "title": title})
+            doc.add(line)       # part of the exact text, though not of the section's gist
+            para = 0
+            continue
+        above = line
+        para = para + 1 if line.strip() and not MD_FENCE.match(line) else 0
+        m = MD_FENCE.match(line)
+        if m and not fence:
+            fence = m.group(1)
+        elif m and m.group(1).startswith(fence) and not m.group(2):   # same kind, at least as long, nothing after
+            fence = ""
         if not fence and line.lstrip().startswith("|") and line.rstrip().endswith("|"):
             pending.append(line)
+            para = 0
             continue
         if pending:
             flush_table()
@@ -536,6 +627,7 @@ def extract_markdown(path, text=None, kind="Markdown"):
             doc.headings.append({"line": len(doc.lines), "level": len(m.group(1)),
                                  "num": n.group(1) if n else "", "title": title})
             doc.add(title)
+            para = 0
         else:
             doc.add(line if fence else norm(line))
     if pending:
@@ -555,13 +647,17 @@ class _HTMLText(html.parser.HTMLParser):
         self.out = []
         self.buf = []
         self.skip = 0
+        self.pre = 0
         self.head = None
 
     def flush(self):
-        text = norm("".join(self.buf))
-        if text:
-            self.out.append(("#" * self.head + " " + text) if self.head else text)
+        """Add the text gathered so far to `out` as (heading level or None, line)."""
+        text = "".join(self.buf)
         self.buf = []
+        if self.pre and not self.head:
+            self.out += [(None, l.rstrip()) for l in text.splitlines() if l.strip()]
+        elif norm(text):
+            self.out.append((self.head, norm(text)))
 
     def handle_starttag(self, tag, attrs):
         if tag in self.SKIP:
@@ -572,6 +668,8 @@ class _HTMLText(html.parser.HTMLParser):
         if tag in self.BLOCK:
             self.flush()
             self.head = int(tag[1]) if re.match(r"h[1-6]$", tag) else None
+        if tag == "pre":
+            self.pre += 1
         if tag in ("td", "th"):
             self.buf.append(" | ")
 
@@ -581,6 +679,8 @@ class _HTMLText(html.parser.HTMLParser):
         if tag in self.BLOCK and tag != "br":
             self.flush()
             self.head = None
+        if tag == "pre" and self.pre:
+            self.pre -= 1
 
     def handle_data(self, data):
         if not self.skip:
@@ -588,17 +688,27 @@ class _HTMLText(html.parser.HTMLParser):
 
 
 def extract_html(path):
-    with open(path, encoding="utf-8-sig", errors="replace") as f:
-        p = _HTMLText()
-        p.feed(f.read())
-        p.flush()
-    return extract_markdown(path, "\n".join(p.out), "HTML page")
+    p = _HTMLText()
+    p.feed(_read_text(path))
+    p.flush()
+    doc = Doc(path, "HTML page")
+    for level, text in p.out:
+        if level:
+            n = SECTION_NUMBER.match(text)
+            doc.headings.append({"line": len(doc.lines), "level": level, "num": n.group(1) if n else "", "title": text})
+        doc.add(text)
+    if doc.headings:
+        doc.outline_source = "HTML headings"
+    return doc
 
 
 def extract_with_pandoc(path):
     # --sandbox stops pandoc following include directives (.. include::, \input, #+INCLUDE) and fetching
     # images, so a document cannot pull other files from this computer into what Claude reads.
-    r = _run(["pandoc", "--sandbox", os.path.abspath(path), "-t", "gfm", "--wrap=none"])
+    try:
+        r = _run(["pandoc", "--sandbox", os.path.abspath(path), "-t", "gfm", "--wrap=none"])
+    except subprocess.TimeoutExpired as exc:
+        sys.exit(f"ithildin: pandoc did not finish reading {path} in {exc.timeout:.0f} seconds. Convert it to PDF, DOCX or Markdown.")
     if r.returncode != 0 and "sandbox" in r.stderr.lower():
         sys.exit("ithildin: the installed pandoc is too old to read files safely: it has no --sandbox option, "
                  "added in pandoc 2.15. Upgrade pandoc, or convert the file to PDF, DOCX or Markdown.")
@@ -710,7 +820,7 @@ def finish(doc):
                 break
         h["end"] = end                 # exclusive, includes subsections
         h["body_end"] = nxt_any        # exclusive, own text only
-        body = [t for _, t in doc.lines[h["line"] + 1:nxt_any] if not t.startswith("| ")]
+        body = [t for _, t in doc.lines[h["line"] + 1:nxt_any] if not t.startswith("| ") and not MD_UNDERLINE.match(t)]
         h["gist"] = _gist(" ".join(body))
         h["words"] = sum(words(t) for _, t in doc.lines[h["line"]:end])
     # PDF tables and figures are found by caption; DOCX and PPTX tables were read directly.
@@ -829,9 +939,11 @@ PANDOC_EXTS = (".rst", ".odt", ".epub", ".rtf", ".org", ".tex", ".adoc", ".texti
 
 
 def _looks_binary(path):
-    """True when the start of the file holds NUL bytes, which text never does and binary formats nearly always do."""
+    """True when the start of the file holds NUL bytes, which text never does and binary formats nearly always do.
+    UTF-16 and UTF-32 text holds them too, but says what it is with a byte-order mark."""
     with open(path, "rb") as f:
-        return b"\x00" in f.read(8192)
+        start = f.read(8192)
+    return b"\x00" in start and _encoding(start) == "utf-8-sig"
 
 
 def _office(extract, path, kind):
@@ -905,11 +1017,18 @@ def load(path):
     finish(doc)
     if not cpath:
         return doc
+    # Written under another name and moved into place, so another process never reads half an entry and a
+    # symlink in the way is replaced, not followed. _prune() knows the form of the temporary name.
+    tmp = os.path.join(folder, os.urandom(20).hex() + ".json")
     try:
-        with os.fdopen(os.open(cpath, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
             json.dump({k: v for k, v in doc.__dict__.items() if k != "path"}, f)
+        os.replace(tmp, cpath)
     except OSError:
-        pass
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
     return doc
 
 
@@ -1041,6 +1160,14 @@ def _label(h):
     return h["title"] if h["title"].startswith(h["id"]) else f"{h['id']} {h['title']}"
 
 
+def _same_number(doc, target):
+    """The sections numbered `target`, when that is no section's id because several share the number."""
+    t = target.strip().lstrip("§")
+    if any(h["id"].lower() == t.lower() for h in doc.headings):
+        return []
+    return [h for h in doc.headings if h["num"] and h["num"] == t]
+
+
 def resolve(doc, target):
     if not doc.lines:
         sys.exit("ithildin: this document has no text to read.")
@@ -1069,9 +1196,9 @@ def resolve(doc, target):
     for h in doc.headings:
         if h["id"].lower() == t.lower().lstrip("§"):
             return h["line"], h["end"], _label(h)
-    for h in doc.headings:
-        if h["num"] == t.lstrip("§"):
-            return h["line"], h["end"], _label(h)
+    shared = _same_number(doc, t)
+    if shared:
+        return shared[0]["line"], shared[0]["end"], _label(shared[0])
     low = t.lower()
     hits = [h for h in doc.headings if low in h["title"].lower()]
     if len(hits) == 1:
@@ -1089,6 +1216,10 @@ def render_read(doc, targets, max_tokens):
     for position, target in enumerate(targets):
         a, b, label = resolve(doc, target)
         out.append(f"[ithildin read: {label}, {span(doc, a, b)}]")
+        others = _same_number(doc, target)[1:]      # an annex that starts again from 1, for example
+        if others:
+            out.append(f"[other sections are numbered {target} too; read them by id: " +
+                       "; ".join(_label(h) for h in others[:8]) + "]")
         cur = None
         used = 0
         for i in range(a, b):
@@ -1098,6 +1229,17 @@ def render_read(doc, targets, max_tokens):
                 out.append(f"[{marker}]")
                 cur = marker
             cost = est_tokens(text) + 1
+            if cost > max_tokens and i == a and position == 0:
+                # This line can never fit, so telling the reader to continue from it would loop forever.
+                part = text[:max(1, max_tokens * 7 // 2)]
+                hint = f" Then continue with: read FILE L{i + 2}-{b}." if i + 1 < b else ""
+                unread = targets[position + 1:]
+                if unread:
+                    hint += " Not read yet: " + ", ".join(unread) + "."
+                out.append(part)
+                out.append(f"[line L{i + 1} is cut after {len(part):,} of its {len(text):,} characters. "
+                           f"To read all of it: --max-tokens {cost}.{hint}]")
+                return "\n".join(out)
             if used + cost > budget:
                 nxt = loc(doc, i)
                 subs = [h for h in doc.headings if a < h["line"] < b and h["line"] >= i]
@@ -1113,6 +1255,21 @@ def render_read(doc, targets, max_tokens):
             used += cost
         budget -= used
     return "\n".join(out)
+
+
+def _excerpt(doc, i, rx, width=240):
+    """Line `i` cut to `width` characters around the first match of `rx`, with … where text is left out."""
+    text = doc.lines[i][1]
+    if len(text) <= width:
+        return text
+    m = rx.search(text)
+    if m is None and i + 1 < len(doc.lines):      # the phrase wraps onto the next line
+        m = rx.search(text + " " + doc.lines[i + 1][1])
+    start = 0
+    if m and m.end() > width:
+        start = min(max(0, m.start() - width // 3), len(text) - width)
+    end = start + width
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
 def render_find(doc, patterns, regex, limit, context):
@@ -1154,7 +1311,7 @@ def render_find(doc, patterns, regex, limit, context):
                     continue
                 shown.add(j)
                 mark = ">" if j in listed else " "
-                out.append(f"{mark}{loc(doc, j)} {sid} | {doc.lines[j][1][:240]}")
+                out.append(f"{mark}{loc(doc, j)} {sid} | {_excerpt(doc, j, rx)}")
         if len(hits) > limit:
             out.append(f"  … {len(hits) - limit} more; narrow the pattern or raise -n.")
     return "[ithildin find: " + "; ".join(summary) + "]\n" + "\n".join(out)
