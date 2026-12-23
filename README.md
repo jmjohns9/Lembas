@@ -79,7 +79,7 @@ Merge the JSON it prints into `~/.claude/settings.json`.
 
 ## What's new
 
-**Unreleased.** A second full review of the code found and fixed 18 bugs, each with a test ([details](docs/CODE_REVIEW.md#second-review)). The ones you may have met:
+**[2.4.0](https://github.com/jmjohns9/lembas/releases/tag/v2.4.0)** is the latest release. A second full review of the code found and fixed 18 bugs, each with a test ([details](docs/CODE_REVIEW.md#second-review)). The ones you may have met:
 
 - **Errors that went missing.** `squeeze.py` could leave out an error without saying so when a progress bar overwrote it, or when it was nested in a repeated error, far along a long line, or inside plain text or container logs.
 - **A hook that could freeze** on a command such as `git git git ...`. The time it takes now grows only in step with the length of the command.
@@ -87,7 +87,7 @@ Merge the JSON it prints into `~/.claude/settings.json`.
 - **Windows.** Logs written by PowerShell (UTF-16) are read correctly, and accents in PDFs survive.
 - **New:** Ithildin reads Word footnotes and endnotes, and recognises Markdown headings underlined with `===` or `---`.
 
-**[2.3.0](https://github.com/jmjohns9/lembas/releases/tag/v2.3.0)** is the latest release. It hardened Lembas for machines that handle sensitive data: saved copies expire, documents can't pull in other files, and planted instructions are reported instead of followed ([SECURITY.md](SECURITY.md)).
+**[2.3.0](https://github.com/jmjohns9/lembas/releases/tag/v2.3.0)** hardened Lembas for machines that handle sensitive data: saved copies expire, documents can't pull in other files, and planted instructions are reported instead of followed ([SECURITY.md](SECURITY.md)).
 
 Every change is in the [CHANGELOG](CHANGELOG.md); every version is on the [releases page](https://github.com/jmjohns9/lembas/releases).
 
