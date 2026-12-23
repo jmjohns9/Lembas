@@ -2,7 +2,7 @@
 
 All notable changes to Lembas are listed here. Versions follow [Semantic Versioning](https://semver.org). Reduction figures are the average token cut against the same prompts answered without Lembas.
 
-## [Unreleased]
+## [2.4.0] - 2026-12-23
 
 A second full review of the code. Each fix has a test in `tests/test_regressions_2.py`; the I-numbers are explained in [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md#second-review).
 
@@ -189,6 +189,7 @@ Average reduction 58.1% on 5 prompts.
 ### Added
 - First draft: answer first, cut ceremony, shortest complete answer, prose over formatting, plain language, exact payload, keep negations, writing-task exemption, relax rules and a pre-send check.
 
+[2.4.0]: https://github.com/jmjohns9/lembas/releases/tag/v2.4.0
 [2.3.0]: https://github.com/jmjohns9/lembas/releases/tag/v2.3.0
 [2.2.2]: https://github.com/jmjohns9/lembas/releases/tag/v2.2.2
 [2.2.1]: https://github.com/jmjohns9/lembas/releases/tag/v2.2.1
