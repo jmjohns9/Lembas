@@ -1098,6 +1098,17 @@ def render_read(doc, targets, max_tokens):
                 out.append(f"[{marker}]")
                 cur = marker
             cost = est_tokens(text) + 1
+            if cost > max_tokens and i == a and position == 0:
+                # This line can never fit, so telling the reader to continue from it would loop forever.
+                part = text[:max(1, max_tokens * 7 // 2)]
+                hint = f" Then continue with: read FILE L{i + 2}-{b}." if i + 1 < b else ""
+                unread = targets[position + 1:]
+                if unread:
+                    hint += " Not read yet: " + ", ".join(unread) + "."
+                out.append(part)
+                out.append(f"[line L{i + 1} is cut after {len(part):,} of its {len(text):,} characters. "
+                           f"To read all of it: --max-tokens {cost}.{hint}]")
+                return "\n".join(out)
             if used + cost > budget:
                 nxt = loc(doc, i)
                 subs = [h for h in doc.headings if a < h["line"] < b and h["line"] >= i]

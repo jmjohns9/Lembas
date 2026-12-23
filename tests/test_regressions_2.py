@@ -94,5 +94,22 @@ class I48_HookRegexTime(unittest.TestCase):
             self.assertFalse(self.hook.NARROWING.search(command), command)
 
 
+class I49_LineLongerThanTheReadLimit(unittest.TestCase):
+    def test_the_line_is_shown_in_part_and_the_hint_moves_on(self):
+        path = doc_file("i49.txt", "word " * 20000 + "\nsecond line\n")
+        view = ith("read", path, "L1-2", "--max-tokens", "1000")
+        self.assertGreater(view.count("word"), 500)
+        self.assertLess(len(view), 5000)
+        self.assertIn("--max-tokens", view.split("\n")[-2])
+        self.assertIn("L2-2", view)
+        self.assertNotIn("L1-2", view.split("\n")[-2])
+
+    def test_raising_the_limit_as_told_reads_the_whole_line(self):
+        path = doc_file("i49b.txt", "word " * 20000)
+        view = ith("read", path, "L1", "--max-tokens", "1000")
+        need = view.split("--max-tokens ")[1].split()[0].rstrip(".]")
+        self.assertEqual(ith("read", path, "L1", "--max-tokens", need).count("word"), 20000)
+
+
 if __name__ == "__main__":
     unittest.main()
