@@ -77,7 +77,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: one test per case passes and existing golden files are unchanged, apart from files that contain such parts.
 
 ### IP-4: Find failures nested in JSON
-- Status: open
+- Status: done, not yet released (finding I-66)
 - Source: docs/review/05-enhancement-plan.md, item E4
 - Priority: high
 - Run with: Claude Opus 5.6 in the Lembas repo
