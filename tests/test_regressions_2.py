@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 import unittest
@@ -656,6 +657,60 @@ class I67_IthildinSaysWhatItDidNotRead(unittest.TestCase):
         self.assertIn("The Landlord\u2019s Consent is needed.", ith("find", path, "Landlord's"))     # shown as written
         long = doc_file("quotes2.md", "x " * 400 + "the Landlord\u2019s Consent " + "y " * 400)
         self.assertIn("Landlord\u2019s Consent", ith("find", long, "Landlord's Consent"))
+
+
+def stdlib(module):
+    return support.read(os.path.join(sysconfig.get_paths()["stdlib"], module + ".py"))
+
+
+class I69_SourceCodeIsNotALog(unittest.TestCase):
+    MODULES = ("dataclasses", "ipaddress", "pickletools")
+
+    def hook(self, command, stdout):
+        event = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                 "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False, "isImage": False}}
+        r = support.run_py(support.HOOK_PY, data=json.dumps(event))
+        self.assertEqual(r.stderr.decode(), "")
+        return r.stdout.decode()
+
+    def test_standard_library_modules_pass_through_by_pipe_and_hook(self):
+        for module in self.MODULES:
+            text = stdlib(module)
+            view, info = squeeze.squeeze(text, original_path="x")
+            self.assertIsNone(view, (module, info))
+            for command in (f"cat {module}.py", f"git show HEAD:{module}.py"):
+                self.assertEqual(self.hook(command, text), "", command)
+
+    def test_the_file_name_in_a_plain_cat_decides(self):
+        # Nothing in this text says it is code: only the name does.
+        yaml = "".join(f"- name: step-{i}\n  image: base\n  replicas: {i % 5}\n" for i in range(600))
+        self.assertEqual(squeeze.detect(yaml), "log")
+        for command in ("cat deploy.yaml", "cat -n 'my dir/deploy.yaml'", " cat a.yaml b.yml ", "cat -- /etc/x.yaml"):
+            self.assertEqual(self.hook(command, yaml), "", command)
+        for command in ("cat deploy.yaml; ./run", "cat a.yaml | ./run b.yaml", "cat a.yaml\n./run.sh", "./run a.yaml",
+                        "cat deploy", "cat a.yaml app.log", "cat 'a.yaml", "cat"):
+            self.assertIn("lembas squeeze: log", self.hook(command, yaml), command)
+
+    def test_a_data_file_is_still_recognised_by_its_content(self):
+        lines = "".join(json.dumps({"id": i, "state": "ok"}) + "\n" for i in range(1000))
+        self.assertIn("lembas squeeze: jsonl", self.hook("cat events.json", lines))
+
+    def test_output_that_quotes_code_is_still_a_log(self):
+        gcc = "".join(f"w.c:{i}:7: warning: unused variable 'x{i}' [-Wunused-variable]\n   {i} |   int x{i};\n"
+                      f"      |       ^~\n" for i in range(200))
+        pytest = "".join(f"    def test_case_{i}():\n        result = total(items)\n>       assert result == {i}\n"
+                         f"E       assert 3 == {i}\n\ntest_many.py:{i}: AssertionError\n" for i in range(200))
+        deep = "".join("Traceback (most recent call last):\n" + "".join(
+            f'  File "/srv/app/layer{j}.py", line {i + j}, in call\n    return self.next(request)\n' for j in range(20))
+            + f"KeyError: {i}\n" for i in range(30))
+        rust = "".join(f"warning: unused import\n  --> src/lib{i}.rs:{i}:5\n   |\n{i} | use std::fmt;\n   |     ^^^\n\n"
+                       for i in range(200))
+        for name, text in (("gcc", gcc), ("pytest", pytest), ("deep traceback", deep), ("rustc", rust)):
+            self.assertEqual(squeeze.detect(text), "log", name)
+
+    def test_c_headers_are_code(self):
+        header = "#ifndef KEYS_H\n#define KEYS_H\n" + "".join(f"#define KEY_{i} {i}\n" for i in range(900)) + "#endif\n"
+        self.assertEqual(squeeze.detect(header), "code")
 
 
 class WordNotes(unittest.TestCase):

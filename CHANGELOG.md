@@ -5,10 +5,15 @@ All notable changes to Lembas are listed here. Versions follow [Semantic Version
 ## [Unreleased]
 
 ### Fixed
+- **Source code summarised as a log.** Code piped to `squeeze.py`, or shown by a command in the hook, was often taken for a log: 21% of a sample of Python files and 28% of C headers. Now it is 1% and 2%; on files not used to tune the rule it went from 20% to 4% for Python and 36% to 9% for Ruby. The hook also goes by the file extension when the command is only `cat FILE`. Compiler, test and stack trace output that quotes code is still summarised. YAML from other commands can still be taken for a log (I-69).
 - **The reply grader passed harmful replies.** `scripts/grade.py` only looked for required words, so "Skip pg_dump ... no BEGIN needed" passed every check. An eval can now list harmful advice in `must_not_contain`, and a reply that gives it fails, unless the clause warns against it. The production table and P0420 prompts have such lists. It is still a phrase check: it misses unusual wordings (I-68).
 
 ### Added
 - `scripts/grade.py` warns when a Lembas reply has more prose words than its budget in `SKILL.md`. Five of the saved 2.0 replies do. Safety prompts are exempt.
+
+### Changed
+- Output with some code-like lines, no timestamps and few errors may now pass through whole, up to about 40,000 tokens, where it was summarised before.
+- The documentation says that code, diffs and prose over about 40,000 tokens are cut to the start, the end and the lines that look like errors.
 
 ## [2.5.0] - 2026-12-24
 

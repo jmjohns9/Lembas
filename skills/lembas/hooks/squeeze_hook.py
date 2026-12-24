@@ -12,7 +12,11 @@ What it does
     PreToolUse,  Read   A Read of a data file over 256 KB would fail. The hook declines it
                         and gives Claude the summary and the path instead.
 
-Source code, diffs and small outputs are never changed. Prefix a command with
+Source code, diffs and prose are left alone up to about 40,000 tokens; above that, Claude sees the
+start, the end and the lines that look like errors. Small outputs are never changed. A plain `cat FILE`
+is recognised as code by the file's extension, anything else by its content, which can be wrong: output
+such as YAML that looks like a log may be summarised. The summary says so and names the full text.
+Prefix a command with
 LEMBAS_RAW=1 to get its raw output, or set LEMBAS_SQUEEZE=0 to switch the hook off.
 
 Install: run `python3 squeeze_hook.py --print-settings` and merge the JSON it prints into
@@ -21,6 +25,7 @@ Install: run `python3 squeeze_hook.py --print-settings` and merge the JSON it pr
 import json
 import os
 import re
+import shlex
 import sys
 
 # The hook runs on every Bash and Read call. When it is switched off, stop before importing anything else.
@@ -94,6 +99,21 @@ def _cut_note(path):
     return f"\n[only the first {size} of {path} was read for this summary; search the file itself for anything later]"
 
 
+def _cat_name(cmd):
+    """The file name when the command is only `cat` of source files, else None. Data files are recognised
+    better by their content: a .json file may hold JSON lines."""
+    if "\n" in cmd.strip():
+        return None
+    try:
+        words = shlex.split(cmd)
+    except ValueError:      # an unclosed quote
+        return None
+    files = [w for w in words[1:] if not w.startswith("-")]
+    if words[:1] == ["cat"] and files and all(os.path.splitext(f)[1].lower() in squeeze.CODE_EXTS for f in files):
+        return files[0]
+    return None
+
+
 def on_bash(data):
     cmd = (data.get("tool_input") or {}).get("command", "")
     if "LEMBAS_RAW=1" in cmd or "squeeze.py" in cmd:
@@ -110,7 +130,7 @@ def on_bash(data):
     threshold = squeeze.est_tokens("x" * INLINE_LIMIT) if narrowed else THRESHOLD
     new = dict(resp)
     changed = False
-    view, _ = squeeze.squeeze(stdout, None, "auto", BUDGET, threshold, original)
+    view, _ = squeeze.squeeze(stdout, _cat_name(cmd), "auto", BUDGET, threshold, original)
     if view is not None:
         new["stdout"] = view + (_cut_note(original) if original else "")
         changed = True
