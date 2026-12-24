@@ -360,6 +360,74 @@ class I63_ConverterOutput(unittest.TestCase):
         self.assertIn("pandoc", str(caught.exception.code))
 
 
+class I64_FailuresWithoutAnErrorWord(unittest.TestCase):
+    """Test runners, linkers and shells report failures in words that were not on the error list."""
+
+    FAILURES = ["--- FAIL: TestX (0.01s)", "FAIL src/a.test.js", "not ok 77 - x", "    not ok 3 - x", "  \u2715 handles x (3 ms)",
+                " \u00d7 handles x", "\u2716 handles x", "\u2717 build", "undefined reference to `x'", "No space left on device",
+                "pod OOMKilled", "exited with code 137", "exit status 1", "make: exit code: 2", "# fail 3",
+                "Tests run: 40, Failures: 3, Errors: 0", "Tests run: 40, Failures: 0, Errors: 10, Skipped: 0",
+                "x: 3 failed, 0 errors", "x: 5 errors, 0 failures", "errors: 4, failed: 0", "2 failed, no errors", "Failures: 3", "7 failures"]
+    HEALTHY = ["0 failed", "Failures: 0, Errors: 0", "test_fail_over ... ok", "# fail 0", "\u2139 fail 0", "Failed: 0",
+               "ok 77 - x", "\u2713 handles x", "exited with code 0", "exit status 0", "12 passed, 0 failed, 0 errors in 10 s",
+               "not ok 5 - x # TODO later", "not ok 6 - x # SKIP no network", "using --fail-fast", "set fail-fast mode",
+               "GET /api/fail 200", "3 passed, no failures", "it is not okay to rely on this", "=== FAILURES ==="]
+    STEPS = "parse render fetch store merge split rank index cache queue route sign".split()
+
+    def go_log(self, failing=None):
+        """`go test -v`: the message comes before the result, among more line patterns than a summary lists."""
+        out = []
+        for i in range(400):
+            a, b = self.STEPS[i % 12], self.STEPS[i * 7 // 5 % 12]
+            out += [f"=== RUN   Test{a.title()}Case{i}", f"{a} step {b} done for {i}"]
+            if i == failing:
+                out += [f"    a_test.go:{i + 3}: total: got 23, want 24", f"--- FAIL: Test{a.title()}Case{i} (0.00s)"]
+            else:
+                out += [f"    a_test.go:{i + 3}: checked", f"--- PASS: Test{a.title()}Case{i} (0.00s)"]
+        return out + (["PASS", "ok  \tdemo\t0.022s"] if failing is None else ["FAIL", "FAIL\tdemo\t0.022s", "FAIL"])
+
+    def test_failures_are_errors(self):
+        for line in self.FAILURES:
+            with self.subTest(line=line):
+                self.assertEqual(squeeze._severity(line), 2)
+
+    def test_healthy_lines_are_not(self):
+        for line in self.HEALTHY:
+            with self.subTest(line=line):
+                self.assertEqual(squeeze._severity(line), 0)
+
+    def test_a_failing_go_test_is_shown_with_its_line_and_message(self):
+        lines = self.go_log(failing=211)
+        view = view_of(lines)
+        at = next(k for k, line in enumerate(lines, 1) if line.startswith("--- FAIL"))
+        self.assertIn(f"L{at} {lines[at - 1]}", view)
+        self.assertIn(f"L{at - 1}     a_test.go:214: total: got 23, want 24", view)
+
+    def test_a_passing_run_reports_no_errors_and_says_what_that_means(self):
+        header = view_of(self.go_log()).split("\n")[0]
+        self.assertIn("no lines matched the error words", header)
+        self.assertNotIn("error lines", header)
+
+    def test_the_message_after_a_result_line_stays_with_it(self):
+        view = view_of(FILL + ["--- FAIL: TestX (0.01s)", "    x_test.go:12: got 3, want 4"] + FILL)
+        self.assertIn("L1502     x_test.go:12: got 3, want 4", view)
+
+    def test_passing_tests_listed_after_a_failure_are_not_part_of_it(self):
+        view = view_of(FILL + ["  \u2715 adds tax"] + [f"    \u2713 case {i} works" for i in range(50)] + FILL)
+        self.assertIn("L1501   \u2715 adds tax", view)
+        self.assertNotIn("L1503 ", view)
+
+    @unittest.skipIf(os.name == "nt", "needs grep")
+    def test_the_printed_grep_finds_these_too(self):
+        r = subprocess.run(["grep", "-i", "-E", squeeze.GREP_ERR], input="\n".join(self.FAILURES).encode(), stdout=subprocess.PIPE)
+        self.assertEqual(r.stdout.decode().splitlines(), self.FAILURES)
+
+    def test_a_long_line_of_marks_or_spaces_is_not_slow(self):
+        code = ("import sys; sys.path.insert(0, %r); import squeeze; "
+                "[squeeze._severity(x * 200000) for x in (' ', '1 ', 'exit ', 'not ok ', 'fail 0 ')]" % os.path.dirname(squeeze.__file__))
+        self.assertLess(seconds(code), 5)
+
+
 class WordNotes(unittest.TestCase):
     def docx(self, heading=True):
         def note(tag, i, text, kind=""):

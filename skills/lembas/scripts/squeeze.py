@@ -12,8 +12,9 @@ Options:
     --stats         print size before and after to stderr
 
 Guarantees:
-    * Errors are never dropped silently. Each distinct error, warning and stack trace is shown (repeats are
-      counted), or, past the budget, the summary says how many more there are and how to list them.
+    * Errors it recognises (by words such as error, FAIL or refused) are never dropped silently. Each distinct
+      error, warning and stack trace is shown (repeats are counted), or, past the budget, the summary says how
+      many more there are and how to list them.
     * Line numbers (L123) refer to the original, so you can grep or sed it for anything not shown.
     * The original is never modified. Piped input is saved to $LEMBAS_SQUEEZE_DIR (default
       $TMPDIR/lembas-squeeze, readable by you only) and the summary prints its path. Saved copies are
@@ -207,9 +208,13 @@ def detect(text, name=None, parsed=None):
 _ALONE_L = r"(?<![-/@.\w])"
 _ALONE_R = r"(?![-/\w]|\.\w)"
 ERR = re.compile(
-    r"(?i)" + _ALONE_L + r"(error|errors|err|fatal|critical|crit|panic|panicked|exception|traceback|failed|failure|"
-    r"denied|refused|segfault|segmentation fault|aborted|killed|oom|out of memory|unhandled|uncaught|"
-    r"timed out|timeout)" + _ALONE_R +
+    r"(?i)" + _ALONE_L + r"(error|errors|err|fatal|critical|crit|panic|panicked|exception|traceback|"
+    r"fail|failed|failing|failure|denied|refused|segfault|segmentation fault|aborted|killed|oom|oomkilled|"
+    r"out of memory|no space left|undefined reference|unhandled|uncaught|timed out|timeout|"
+    r"exit(?:ed)?(?: with)? (?:code|status)[:=]? ?[1-9]\d*|"
+    r"[1-9]\d* failures|failures\s*[:=]\s*[1-9]\d*)" + _ALONE_R +      # with a count: "FAILURES" alone is a heading
+    # Test runners mark a failure at the start of its line: TAP's "not ok 3 - name", or a cross before the name.
+    r"|(?:^|\n)[ \t]*(?:not ok\b(?! [^\n]*# ?(?:todo|skip))|[✕✖✗✘×] )"
     r"|(?-i:[A-Za-z](?:Error|Exception))\b|\"\s5\d\d\s|\bHTTP/\d(?:\.\d)?\"?\s5\d\d\b"
 )
 WARN = re.compile(r"(?i)" + _ALONE_L + r"(warn|warning|warnings|deprecated|deprecation|retry|retrying)" + _ALONE_R +
@@ -218,17 +223,25 @@ WARN = re.compile(r"(?i)" + _ALONE_L + r"(warn|warning|warnings|deprecated|depre
 # contain "Warning": inside WARN it was tried at every position of every line, 9% of a log's squeeze time.
 WARNING_CLASS = re.compile(r"[A-Za-z]Warning\b")
 # The same words as ERR and WARN, looser and shorter, for the command a summary prints when it leaves some out.
-GREP_ERR = ("err|fatal|crit|panic|exception|traceback|fail|denied|refused|seg.*fault|abort|killed|oom|"
+GREP_ERR = ("not ok|✕|✖|✗|✘|×|no space left|undefined reference|exit(ed)?( with)? (code|status)[:=]? ?[1-9]|"
+            "err|fatal|crit|panic|exception|traceback|fail|denied|refused|seg.*fault|abort|killed|oom|"
             "out of memory|unhandled|uncaught|time(d )?out|^E  |\" 5..|HTTP/[0-9.]+\"? 5")
 GREP_WARN = "warn|deprecat|retry|\" 4.."
 NOT_ERR = re.compile(
-    r"(?i)\b(0|no) (errors?|failures?|failed)\b|\berrors?\s*[=:]\s*0\b|\bfailed\s*[=:]\s*0\b|\bwithout errors?\b"
+    r"(?i)\b(0|no) (errors?|failures?|failed|failing)\b|\b(errors?|failures?|failed)\s*[=:]\s*0\b|\bfail:? 0\b|"
+    r"\bwithout errors?\b"
+)
+# "Failures: 3, Errors: 0" is a failure, whatever NOT_ERR finds on the line.
+SOME_ERR = re.compile(
+    r"(?i)\b[1-9]\d* (errors?|failures?|failed|failing)\b|\b(errors?|failures?|failed)\s*[=:]\s*[1-9]"
 )
 FRAME = re.compile(r"^\s+(?:at\s|File \")")
 CONT = re.compile(
     r"^(\s+at\s|\s+File \"|\s+\.\.\.\s*\d+ more|Caused by:|Traceback \(|\s{2,}\S|\t\S|"
     r"[A-Za-z_][\w.]*(Error|Exception)(:|$)|During handling|The above exception)"
 )
+# A test's result line. The next one is a test of its own, however it is indented, not part of a failure above it.
+RESULT = re.compile(r"^\s*(?:[✓✔√✕✖✗✘×] |(?:not )?ok \d|--- [A-Z]+: )")
 NORM = [
     (re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?"), "<ts>"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<id>"),
@@ -271,7 +284,7 @@ def _severity(line):
         return max(map(_severity, line.split(OVERWRITTEN)))
     if PYTEST_E.match(line):
         return 2
-    if ERR.search(line) and not NOT_ERR.search(line):
+    if ERR.search(line) and (not NOT_ERR.search(line) or SOME_ERR.search(line)):
         return 2
     if WARN.search(line) or ("Warning" in line and WARNING_CLASS.search(line)):
         return 1
@@ -331,7 +344,7 @@ def squeeze_log(text, budget):
         if sev[i]:
             start, j = i, i + 1
             if sev[i] == 2:
-                while j < n and j - start < 60 and CONT.match(lines[j]):
+                while j < n and j - start < 60 and CONT.match(lines[j]) and not RESULT.match(lines[j]):
                     j += 1
             event_lines.update(range(start, j))
             key = event_key(i)
@@ -442,7 +455,9 @@ def squeeze_log(text, budget):
     n_err = sum(e["count"] for k, e in events.items() if k[0] == 2)
     n_warn = sum(e["count"] for k, e in events.items() if k[0] == 1)
     kinds = sum(1 for k in events if k[0] == 2)
-    facts = f"{n:,} lines, {n_err:,} error lines ({kinds} distinct), {n_warn:,} warnings"
+    # Errors are recognised by their words, so finding none does not prove that nothing failed.
+    errors = f"{n_err:,} error lines ({kinds} distinct)" if n_err else "no lines matched the error words"
+    facts = f"{n:,} lines, {errors}, {n_warn:,} warnings"
     return body, facts
 
 

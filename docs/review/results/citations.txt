@@ -1,0 +1,7 @@
+md        section cited 30/30  read returns fact 30/30 []
+docx      section cited 30/30  read returns fact 30/30 []
+pdf       section cited 30/30  read returns fact 30/30  page correct 30/30 []
+html      section cited 30/30  read returns fact 30/30 []
+txt       section cited 30/30  read returns fact 30/30 []
+pptx      section cited 30/30  read returns fact 30/30  page correct 30/30 []
+flat.pdf  section cited 30/30  read returns fact 30/30  page correct 30/30 []

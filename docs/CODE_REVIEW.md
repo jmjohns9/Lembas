@@ -405,4 +405,10 @@ Checked and cleared:
 | The rewritten hook pattern (I-48) might treat some commands differently | Same answer as the old pattern on all but 51 of 60,000 random commands. In the samples looked at, the old pattern had joined words across a line break, so the new answer is the right one. |
 | The fixes might slow the tools down | Logs, CSV, Markdown, HTML and the hook: within 10% of 2.3.0. JSON records with a `log` or `msg` field: 303 ms against 230 ms, and 262 ms against 166 ms, for 60,000 records, the cost of checking that text. |
 
+Found after the second review and fixed, with its tests in the same file:
+
+| ID | Severity | Where | Problem |
+|---|---|---|---|
+| I-64 | High | `squeeze.py:209`, `squeeze.py:224` | Failures without a listed error word (`FAIL`, `not ok`, `✕`), or beside `Errors: 0`, are left out while the header says "0 error lines". Line numbers refer to 2.4.0. |
+
 Not done: PowerPoint speaker notes are not read, and the map does not say so.

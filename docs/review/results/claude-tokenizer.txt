@@ -1,0 +1,11 @@
+app.log 859091 1529 99.8%
+events.jsonl 223463 499 99.8%
+sales.csv 249955 613 99.8%
+orders.json 119421 1474 98.8%
+run 1 {'__terse__': ('0% vs terse', '34% vs none'), 'caveman': ('5% vs terse', '34% vs none'), 'ultracave': ('34% vs terse', '57% vs none'), 'megacave': ('7% vs terse', '41% vs none'), 'lembas': ('54% vs terse', '71% vs none')}
+run 2 {'__terse__': ('0% vs terse', '31% vs none'), 'caveman': ('12% vs terse', '39% vs none'), 'ultracave': ('41% vs terse', '57% vs none'), 'megacave': ('18% vs terse', '39% vs none'), 'lembas': ('55% vs terse', '67% vs none')}
+run 3 {'__terse__': ('0% vs terse', '34% vs none'), 'ultracave': ('29% vs terse', '54% vs none'), 'lembas10': ('52% vs terse', '69% vs none'), 'lembas': ('49% vs terse', '68% vs none')}
+run 4 {'__terse__': ('0% vs terse', '32% vs none'), 'ultracave': ('45% vs terse', '62% vs none'), 'lembas10': ('53% vs terse', '70% vs none'), 'lembas': ('52% vs terse', '68% vs none')}
+manual.pdf 88550 2247
+manual.docx 82947 2342
+replies avg 697.3636363636364 244.8181818181818 347.6363636363636 50.1% interview 510 259

@@ -1,0 +1,20 @@
+== go: input 47,082 chars; planted ['Case211 ', 'got 23, want 24']
+   shown in summary: []
+   [lembas squeeze: log, 1,603 lines, 0 error lines (0 distinct), 0 warnings. ~15,694 tokens shown as a summary. Full original: /tmp/
+   grep hint printed: False | tail:   … 125 rarer patterns
+== node: input 61,207 chars; planted ['number 211', 'total was 23']
+   shown in summary: ['total was 23']
+   [lembas squeeze: log, 2,814 lines, 1 error lines (1 distinct), 0 warnings. ~20,403 tokens shown as a summary. Full original: /tmp/
+   grep hint printed: False | tail:   … 29 rarer patterns
+== maven: input 89,568 chars; planted ['VatRoundingTest']
+   shown in summary: ['VatRoundingTest']
+   [lembas squeeze: log, 1,702 lines, 0 error lines (0 distinct), 0 warnings. ~29,856 tokens shown as a summary. Full original: /tmp/
+   grep hint printed: False | tail:   1× L1459 [INFO] Building mail 1.0
+== kubectl: input 105,903 chars; planted ['billing-7f9', 'CrashLoopBackOff']
+   shown in summary: []
+   [lembas squeeze: json, top level: object with 3 keys. ~35,301 tokens shown as a summary. Full original: /tmp/tmp3vme4z7h/5567a6476
+   grep hint printed: False | tail:   [299] {"kind": "Pod", "metadata": {"name": "web-299", "namespace": "prod"}, "status": {"phase": "Running", "containerS
+== linker: input 55,653 chars; planted ['tax_round', 'lcrypto']
+   shown in summary: ['tax_round', 'lcrypto']
+   [lembas squeeze: log, 1,502 lines, 0 error lines (0 distinct), 0 warnings. ~18,551 tokens shown as a summary. Full original: /tmp/
+   grep hint printed: False | tail:   1× L702 /usr/bin/ld: cannot find -lcrypto
