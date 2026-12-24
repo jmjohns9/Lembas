@@ -52,7 +52,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: both examples and the 1,000-repeat case are tests and pass, with timings reported.
 
 ### IP-3: Make Ithildin say what it did not read
-- Status: open
+- Status: done, not yet released (finding I-67)
 - Source: docs/review/05-enhancement-plan.md, item E3
 - Priority: high
 - Run with: Claude Opus 5.6 in the Lembas repo

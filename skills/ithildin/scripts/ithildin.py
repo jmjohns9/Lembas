@@ -117,6 +117,21 @@ def _reader_once(path):
     return get
 
 
+MAX_QUOTED = 8       # running headers and footers quoted in a note
+
+
+def _ranges(what, numbers):
+    """"page 4" or "pages 4, 15-17"."""
+    runs = []
+    for n in numbers:
+        if runs and n == runs[-1][1] + 1:
+            runs[-1][1] = n
+        else:
+            runs.append([n, n])
+    text = ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs[:20]) + (", …" if len(runs) > 20 else "")
+    return f"{what}{'s' if len(numbers) > 1 else ''} {text}"
+
+
 def extract_pdf(path):
     doc = Doc(path, "PDF")
     reader = _reader_once(path)
@@ -147,7 +162,18 @@ def extract_pdf(path):
     if sum(len(t) for _, t in doc.lines) < 40 * max(doc.pages, 1):
         doc.notes.append("Little or no text layer: this looks like a scanned PDF. OCR it first "
                          "(for example `ocrmypdf in.pdf out.pdf`) or read pages as images.")
-    _strip_running_lines(doc)
+    scanned = bool(doc.notes)
+    removed = _strip_running_lines(doc)
+    if not scanned:
+        with_text = {p for p, _ in doc.lines}
+        empty = [p for p in range(1, doc.pages + 1) if p not in with_text]
+        if empty:
+            doc.notes.append(f"No text found on {_ranges('page', empty)}: blank, or scanned images that need OCR "
+                             "(for example `ocrmypdf --skip-text in.pdf out.pdf`). A search cannot find what they say.")
+    if removed:
+        more = f"; and {len(removed) - MAX_QUOTED} more" if len(removed) > MAX_QUOTED else ""
+        doc.notes.append("Left out as page headers or footers, because they repeat: "
+                         + "; ".join(f'"{clip_words(t, 40)}"' for t in removed[:MAX_QUOTED]) + more + ".")
     _pdf_outline(doc, reader)
     if not doc.headings:
         _pdf_font_headings(doc, reader=reader)
@@ -250,9 +276,10 @@ def _numbered_headings(hits):
 
 
 def _strip_running_lines(doc):
-    """Drop page headers and footers: lines that recur at the top or bottom of many pages."""
+    """Drop page headers and footers: lines that recur at the top or bottom of many pages. Returns the
+    first of each kind, except those that are only a page number."""
     if not doc.pages or doc.pages < 4:
-        return
+        return []
     by_page = {}
     for idx, (p, t) in enumerate(doc.lines):
         by_page.setdefault(p, []).append(idx)
@@ -268,17 +295,19 @@ def _strip_running_lines(doc):
     running = {k for k, hits in seen_on.items()
                if len(hits) >= max(3, 0.4 * doc.pages) and not _numbered_headings(hits)}
     if not running:
-        return
-    keep = []
+        return []
+    keep, removed = [], {}
     for p, idxs in by_page.items():
         edge = set(idxs[:3] + idxs[-3:])
         for i in idxs:
             key = re.sub(r"\d+", "#", doc.lines[i][1].lower())
             if i in edge and key in running:
+                removed.setdefault(key, doc.lines[i][1])
                 continue
             keep.append(i)
     keep.sort()
     doc.lines = [doc.lines[i] for i in keep]
+    return [text for key, text in removed.items() if re.sub(r"\b(page|pages|pg|p|of)\b|[\W_]", "", key)]
 
 
 def _pdf_outline(doc, reader=None):
@@ -382,6 +411,48 @@ def _add_docx_notes(doc, z, marks):
             doc.add(f"{mark}: {note}")
 
 
+def _add_docx_edges(doc, z):
+    """Page headers and footers, each distinct line once, after the text. Returns False if one could not be read."""
+    lines, complete = {}, True
+    for part in sorted(n for n in z.namelist() if re.match(r"word/(header|footer)\d*\.xml$", n)):
+        try:
+            root = _zip_xml(z, part)
+        except (ValueError, ET.ParseError):
+            complete = False
+            continue
+        for block in _docx_children(root, (W + "p", W + "tbl")):
+            text = norm(_docx_text(block))
+            if re.search(r"[^\W\d_]", text):       # not just a page number
+                lines.setdefault(text, part)
+    if lines:
+        title = "Headers and footers"
+        if doc.headings:
+            doc.headings.append({"line": len(doc.lines), "level": min(h["level"] for h in doc.headings), "num": "", "title": title})
+        doc.add(title)
+        for text in sorted(lines, key=lambda t: "/footer" in lines[t]):
+            doc.add(text)
+    return complete
+
+
+def _note_unread(doc, parts):
+    if parts:
+        doc.notes.append(f"Not read: {', '.join(parts)}. A search cannot find what they say.")
+
+
+def _has_text(z, part, tag, within=None):
+    """Whether a part holds text: in any `tag` element, or only in those inside an element `within` accepts.
+    A part that cannot be read counts, since what it says is unknown."""
+    try:
+        root = _zip_xml(z, part)
+    except (ValueError, ET.ParseError):
+        return True
+    return any((t.text or "").strip() for el in root.iter() if within is None or within(el) for t in el.iter(tag))
+
+
+CHART = re.compile(r"(word|ppt)/charts/chart\w*\.xml$")
+SMARTART = re.compile(r"(word|ppt)/diagrams/data\d*\.xml$")
+
+
 # Word wraps content controls (form fields, template placeholders, generated contents lists) and
 # custom XML in these elements. Their contents are ordinary document text.
 _DOCX_WRAPPERS = (W + "sdt", W + "sdtContent", W + "customXml")
@@ -437,6 +508,13 @@ def extract_docx(path):
         marks = _docx_marks(body)
         _docx_body(doc, body, styles, marks)
         _add_docx_notes(doc, z, marks)
+        complete = _add_docx_edges(doc, z)
+        names = z.namelist()
+        _note_unread(doc, [what for what, unread in (
+            ("some headers and footers", not complete),
+            ("comments", "word/comments.xml" in names and _has_text(z, "word/comments.xml", W + "t")),
+            ("chart labels", any(map(CHART.match, names))),
+            ("SmartArt text", any(map(SMARTART.match, names)))) if unread])
     if doc.headings:
         doc.outline_source = "Word heading styles"
     return doc
@@ -521,6 +599,37 @@ def _slide_order(z, names):
     return ordered + [n for n in by_number if n not in ordered]
 
 
+def _is_notes_body(shape):
+    return shape.tag == PML + "sp" and any(ph.get("type") == "body" for ph in shape.iter(PML + "ph"))
+
+
+def _unread_slide_parts(z, slides):
+    """What a deck holds besides its slides' own text, as phrases such as "speaker notes (slides 2, 5)"."""
+    used_on = {}         # part -> the slides that refer to it
+    names = z.namelist()
+    for number, slide in enumerate(slides, 1):
+        folder, name = slide.rsplit("/", 1)
+        rels = f"{folder}/_rels/{name}.rels"
+        if rels in names:
+            try:
+                targets = [r.get("Target") or "" for r in _zip_xml(z, rels)]
+            except (ValueError, ET.ParseError):
+                continue
+            for target in targets:
+                part = target.lstrip("/") if target.startswith("/") else posixpath.normpath(posixpath.join(folder, target))
+                used_on.setdefault(part, []).append(number)
+    found = []
+    for what, wanted in (("speaker notes", re.compile(r"ppt/notesSlides/notesSlide\d+\.xml$")), ("chart labels", CHART),
+                         ("SmartArt text", SMARTART), ("comments", re.compile(r"ppt/comments/\w+\.xml$"))):
+        parts = [n for n in names if wanted.match(n)]
+        if what == "speaker notes":      # PowerPoint also writes the part for a slide whose notes are empty
+            parts = [n for n in parts if _has_text(z, n, P + "t", _is_notes_body)]
+        if parts:
+            on = sorted({number for n in parts for number in used_on.get(n, [])})
+            found.append(what + (f" ({_ranges('slide', on)})" if on else ""))
+    return found
+
+
 def extract_pptx(path):
     doc = Doc(path, "PowerPoint deck")
     with zipfile.ZipFile(path) as z:
@@ -544,6 +653,7 @@ def extract_pptx(path):
                         for tr in tbl.iter(P + "tr")]
                 _add_table(doc, rows, i)
         doc.pages = len(names)
+        _note_unread(doc, _unread_slide_parts(z, names))
     if doc.headings:
         doc.outline_source = "slide titles"
     return doc
@@ -1262,9 +1372,9 @@ def _excerpt(doc, i, rx, width=240):
     text = doc.lines[i][1]
     if len(text) <= width:
         return text
-    m = rx.search(text)
+    m = rx.search(_plain_quotes(text))
     if m is None and i + 1 < len(doc.lines):      # the phrase wraps onto the next line
-        m = rx.search(text + " " + doc.lines[i + 1][1])
+        m = rx.search(_plain_quotes(text + " " + doc.lines[i + 1][1]))
     start = 0
     if m and m.end() > width:
         start = min(max(0, m.start() - width // 3), len(text) - width)
@@ -1272,25 +1382,37 @@ def _excerpt(doc, i, rx, width=240):
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
 
 
+# Typographic quotes and the plain ones people type match each other. One character each, so positions still agree.
+QUOTES = str.maketrans(dict.fromkeys("‘’‚‛′", "'") | dict.fromkeys("“”„‟″", '"'))
+
+
+def _plain_quotes(text):
+    return text if text.isascii() else text.translate(QUOTES)
+
+
 def render_find(doc, patterns, regex, limit, context):
     flags = re.I
     compiled = []
     for p in patterns:
         try:
-            compiled.append((p, re.compile(p if regex else re.escape(p), flags)))
+            plain = _plain_quotes(p)
+            compiled.append((p, re.compile(plain if regex else re.escape(plain), flags)))
         except re.error as exc:
             sys.exit(f"ithildin: invalid regular expression {p!r}: {exc}. Drop --regex to search for it as plain text.")
     out = []
     summary = []
     section_at = _section_finder(doc)
+    texts = [_plain_quotes(t) for _, t in doc.lines]
+    missed = False
     for label, rx in compiled:
         hits = []
-        for i, (_, t) in enumerate(doc.lines):
+        for i, t in enumerate(texts):
             if rx.search(t):
                 hits.append(i)
-            elif i + 1 < len(doc.lines) and rx.search(t + " " + doc.lines[i + 1][1]):
-                if not rx.search(doc.lines[i + 1][1]):
+            elif i + 1 < len(texts) and rx.search(t + " " + texts[i + 1]):
+                if not rx.search(texts[i + 1]):
                     hits.append(i)   # the phrase wraps onto the next line
+        missed = missed or not hits
         secs = []
         for i in hits:
             s = section_at(i)
@@ -1314,6 +1436,8 @@ def render_find(doc, patterns, regex, limit, context):
                 out.append(f"{mark}{loc(doc, j)} {sid} | {_excerpt(doc, j, rx)}")
         if len(hits) > limit:
             out.append(f"  … {len(hits) - limit} more; narrow the pattern or raise -n.")
+    if missed:       # what was not read is one reason for finding nothing
+        out.extend("NOTE: " + n for n in doc.notes)
     return "[ithildin find: " + "; ".join(summary) + "]\n" + "\n".join(out)
 
 
