@@ -122,7 +122,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: the stated rate is measured and reported, and the three named files have tests.
 
 ### IP-6: Make the reply grader catch harmful replies
-- Status: open
+- Status: done, not yet released (finding I-68)
 - Source: docs/review/05-enhancement-plan.md, item E5
 - Priority: medium
 - Run with: Claude Opus 5.6 in the Lembas repo

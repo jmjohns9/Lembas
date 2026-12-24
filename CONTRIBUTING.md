@@ -25,7 +25,9 @@ python3 scripts/count_tokens.py evals/results/<version>
 python3 scripts/grade.py evals/evals.json evals/results/<version>
 ```
 
-`count_tokens.py` prints the reduction for each prompt and the total. `grade.py` checks that each reply keeps its required facts, opens with the answer, doesn't end with an offer of help, and uses no dashes. It exits with an error if any Lembas reply fails.
+`count_tokens.py` prints the reduction for each prompt and the total. `grade.py` checks that each reply keeps its required facts, opens with the answer, doesn't end with an offer of help, uses no dashes, and doesn't give the harmful advice listed for its prompt. It also warns when a reply is over the word budget in `SKILL.md`. It exits with an error if any Lembas reply fails.
+
+`grade.py` matches phrases, not meaning. It catches common wordings of harmful advice and misses others, so read the replies to the safety and P0420 prompts yourself.
 
 ## What a pull request needs
 
@@ -41,7 +43,7 @@ python3 scripts/grade.py evals/evals.json evals/results/<version>
 
 ## Adding a benchmark prompt
 
-Add an entry to `evals/evals.json` with a unique `id`, a descriptive `name`, a `category`, the `prompt`, an `expected_output` summary, and `must_contain` regexes for the facts a good answer can't leave out. Prefer prompts that real users would type, and cover the categories already present: code, troubleshooting, concept, comparison, advice, writing and safety.
+Add an entry to `evals/evals.json` with a unique `id`, a descriptive `name`, a `category`, the `prompt`, an `expected_output` summary, and `must_contain` regexes for the facts a good answer can't leave out. If a wrong answer could do damage, add `must_not_contain` regexes for the harmful advice. A clause that warns against it ("never skip the backup") is allowed. Prefer prompts that real users would type, and cover the categories already present: code, troubleshooting, concept, comparison, advice, writing and safety.
 
 ## Releasing
 

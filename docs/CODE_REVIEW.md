@@ -413,5 +413,6 @@ Found after the second review and fixed, with its tests in the same file:
 | I-65 | High | `squeeze.py:262` | An error with the same message as an earlier one, but another stack trace, HTTP status or exit code, is counted as a repeat and never shown. Line number refers to 2.4.0. |
 | I-66 | High | `squeeze.py:469` | A failure inside a list in a JSON item, or in a large object keyed by name, is never mentioned. Line number refers to 2.4.0. |
 | I-67 | High | `ithildin.py` extractors and `render_find` | Word headers, footers and comments, slide notes, chart labels, SmartArt, PDF pages without text and removed running lines are left out silently, and a straight apostrophe does not match a curly one, so a search says "0 hits". |
+| I-68 | Medium | `grade.py:27` | A reply that names every required fact while telling the reader to skip it ("Skip pg_dump") passes, and word budgets are never checked. Line number refers to 2.5.0. Tests are in `tests/test_scripts.py`. |
 
 Not done: PowerPoint speaker notes are not read. Since I-67 the map says so.
