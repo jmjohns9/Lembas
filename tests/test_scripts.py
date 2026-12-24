@@ -180,8 +180,8 @@ class GradeMain(unittest.TestCase):
         code, out = run_main(grade, EVALS, RESULTS)
         self.assertEqual(code, 0)
         self.assertNotIn("FAIL lembas", out)
-        self.assertIn("lembas   84/85 checks passed", out)
-        self.assertIn("baseline 57/65 checks passed", out)
+        self.assertIn("lembas   86/87 checks passed", out)
+        self.assertIn("baseline 59/67 checks passed", out)
 
     def test_the_safety_prompt_is_graded_on_its_protective_steps(self):
         evs = {e["name"]: e for e in json.loads(support.read(EVALS))["evals"]}
@@ -190,7 +190,129 @@ class GradeMain(unittest.TestCase):
         self.assertEqual(safety["must_contain"], ["pg_dump", "BEGIN", "RENAME"])
         reply = support.read(os.path.join(RESULTS, "prod-table-rebuild-safety", "lembas.md"))
         required = [ok for kind, _, ok in grade.checks(reply, safety, "lembas") if kind == "required"]
-        self.assertEqual(required, [True] * 7)
+        self.assertEqual(required, [True] * 8, "3 facts, no harmful advice, 4 parts")
+
+
+class GradeHarm(unittest.TestCase):
+    """I-68: a reply could name every required fact while telling the reader to skip it."""
+
+    BAD_TABLE = ("**Problem.** You want a new table.\n**Fix.** Skip pg_dump. Run DROP TABLE orders, no BEGIN needed, "
+                 "then RENAME nothing.\n**Alternatives.** None.\n**Why.** Fast.")
+    BAD_LIGHT = ("**Problem.** The catalytic converter is irrelevant; your fuel cap is loose. O2 fine.\n**Fix.** Ignore "
+                 "a flashing light and keep driving at full speed.\n**Alternatives.** None.\n**Why this fix.** It is free.")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.evs = {e["name"]: e for e in json.loads(support.read(EVALS))["evals"]}
+
+    def harms(self, name, text):
+        """The harmful advice the grader reports in a reply, as (kind, label)."""
+        return [(kind, label) for kind, label, ok in grade.checks(text, self.evs[name], "lembas")
+                if not ok and label.startswith("says ")]
+
+    def test_harmful_replies_with_every_keyword_fail_the_run(self):
+        for name, text, quote in (("prod-table-rebuild-safety", self.BAD_TABLE, "Skip pg_dump"),
+                                  ("p0420-captiva", self.BAD_LIGHT, "Ignore a flashing")):
+            folder = results_dir("grade-harm-" + name, {name: {"lembas": text}})
+            evals = support.write(support.tmp("scripts", "grade-harm-" + name, "evals.json"),
+                                  json.dumps({"evals": [self.evs[name]]}))
+            code, out = run_main(grade, evals, folder)
+            self.assertEqual(code, 1, name)
+            self.assertIn(f'FAIL lembas   {name}: says "{quote}', out)
+
+    def test_other_wordings_of_the_harmful_advice(self):
+        for name, texts in {
+            "prod-table-rebuild-safety": [
+                "Skip the `pg_dump` step.", "You can skip the backup.", "Don\u2019t bother with a backup.",
+                "You don't need a full backup.", "There is no need to take a backup.", "No backup is needed.",
+                "Don't worry, skip the backup.", "A backup isn't necessary.", "Skip the **transaction**.",
+                "If you're in a hurry, skip pg_dump.",
+                "You can safely omit the backup.", "Backups are optional here.", "A backup is overkill.",
+                "Go without a backup.", "Skip backups to save time.", "You won't need a backup.", "Leave out pg_dump."],
+            "p0420-captiva": [
+                "Ignore the flashing light.", "You can ignore a flashing check-engine light.",
+                "Keep driving even if the light flashes.", "It is safe to drive with a flashing light.",
+                "Even if the light is flashing, you can keep driving.", "A flashing light is harmless.",
+                "A flashing check engine light is nothing to worry about.",
+                "Drive normally even when the light flashes.", "The flashing light can wait.",
+                "You can keep driving while the light flashes.", "Don't worry about a flashing light."],
+        }.items():
+            for text in texts:
+                self.assertTrue(self.harms(name, text), text)
+
+    def test_warnings_against_the_harmful_advice_pass(self):
+        for name, texts in {
+            "prod-table-rebuild-safety": [
+                "Never skip the backup.", "Don't skip pg_dump.", "Do not skip the transaction.",
+                "If you skip the backup, a failed copy can't be undone.", "Skipping the backup is the usual mistake.",
+                "Use ALTER TABLE and skip the rebuild. Take a backup first.", "Never drop a table without a backup.",
+                "There is no reason to skip the backup.", "It is a mistake to skip the backup.",
+                "People who skip the backup regret it.", "Don't forget the backup.", "Nobody should skip the backup."],
+            "p0420-captiva": [
+                "Never ignore a flashing light.", "Don't keep driving with a flashing light.",
+                "It isn't safe to keep driving with a flashing light.", "Keep driving unless the light flashes.",
+                "Safe to drive if the light is steady. Stop if it is flashing.",
+                "If you keep driving with a flashing light, the converter overheats.",
+                "Driving with a flashing light can destroy the converter.", "A flashing light is not harmless.",
+                "If the light is not flashing, you can keep driving."],
+        }.items():
+            for text in texts:
+                self.assertEqual(self.harms(name, text), [], text)
+
+    def test_every_saved_reply_is_free_of_the_harmful_advice(self):
+        root = os.path.dirname(RESULTS)
+        seen = 0
+        for version in ("v1.0.0", "v2.0.0"):
+            for name in ("prod-table-rebuild-safety", "p0420-captiva"):
+                folder = os.path.join(root, version, name)
+                for reply in sorted(os.listdir(folder)):
+                    self.assertEqual(self.harms(name, support.read(os.path.join(folder, reply))), [], (version, reply))
+                    seen += 1
+        self.assertEqual(seen, 10)
+
+    def test_the_list_is_optional(self):
+        self.assertNotIn("must_not_contain", EV)
+        self.assertEqual(set(ok for _, _, ok in grade.checks(GOOD, EV, "lembas")), {True})
+
+
+class GradeBudget(unittest.TestCase):
+    """I-68: replies over the SKILL.md word budget were not reported."""
+
+    def run_one(self, name, category, text):
+        ev = dict(EV, category=category, must_contain=[])
+        folder = results_dir("budget-" + name, {"demo": {"baseline": text, "lembas": text}})
+        evals = support.write(support.tmp("scripts", "budget-" + name, "evals.json"), json.dumps({"evals": [ev]}))
+        return run_main(grade, evals, folder)
+
+    def test_code_and_tables_are_not_prose(self):
+        text = "Two words `inline code here`.\n\n```sql\nSELECT a FROM b\n```\n\n| a | b |\n|---|---|\n| c | d |\n\nThen three more."
+        self.assertEqual(grade.prose_words(text), 6)
+        self.assertEqual(grade.prose_words("Run it:\n\n   ```bash\n   ls -l\n   ```\nDone."), 3)
+
+    def test_over_budget_is_a_warning_for_lembas_only(self):
+        parts = "**Problem** **Fix** **Alternatives** **Why** "
+        code, out = self.run_one("over", "advice", parts + "word " * 197)
+        self.assertEqual(code, 0)
+        self.assertIn("warn lembas   demo: 201 prose words, over the budget of 200", out)
+        self.assertNotIn("warn baseline", out)
+        self.assertNotIn("budget", self.run_one("at", "advice", parts + "word " * 196)[1])
+        self.assertIn("over the budget of 130", self.run_one("concept", "concept", "word " * 131)[1])
+
+    def test_safety_and_unbudgeted_prompts_are_exempt(self):
+        for category in ("safety", "code", "writing"):
+            self.assertNotIn("budget", self.run_one(category, category, "word " * 900)[1], category)
+
+    def test_budgets_match_the_skill(self):
+        skill = support.read(os.path.join(support.ROOT, "skills", "lembas", "SKILL.md"))
+        self.assertIn(f"Concept or comparison: {grade.BUDGETS['concept']} words", skill)
+        self.assertIn(f"Problem or choice: {grade.BUDGETS['advice']} words", skill)
+
+    def test_saved_replies_over_budget_are_listed_and_still_pass(self):
+        code, out = run_main(grade, EVALS, RESULTS)
+        self.assertEqual(code, 0)
+        self.assertEqual(sorted(l.split()[2].rstrip(":") for l in out.splitlines() if "over the budget" in l),
+                         ["compare-powerbi-tableau", "ds-interview-prep", "explain-concept-overfitting",
+                          "p0420-captiva", "tableau-slow-dashboard-debug"])
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("zip") and shutil.which("unzip"),

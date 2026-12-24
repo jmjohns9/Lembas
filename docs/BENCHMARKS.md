@@ -31,7 +31,7 @@ The errors found: Lembas 2.0 said CORS is "enforced by the server's policy" (the
 
 ## Replies: this repo's prompts (v2.0.0)
 
-The 11 prompts in [`evals/evals.json`](../evals/evals.json), one reply per arm, graded by [`scripts/grade.py`](../scripts/grade.py). Replies are in [`evals/results/v2.0.0`](../evals/results/v2.0.0). Tokens are billed output tokens.
+The 11 prompts in [`evals/evals.json`](../evals/evals.json), one reply per arm, graded by [`scripts/grade.py`](../scripts/grade.py). Replies are in [`evals/results/v2.0.0`](../evals/results/v2.0.0). Tokens are billed output tokens. The grader looks for words and phrases, including some harmful advice; it does not prove that a reply is correct.
 
 | Arm | Average reply | Key facts kept | Four-part structure on problem prompts |
 |---|---:|---:|---:|

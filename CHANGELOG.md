@@ -2,6 +2,14 @@
 
 All notable changes to Lembas are listed here. Versions follow [Semantic Versioning](https://semver.org). Reduction figures are the average token cut against the same prompts answered without Lembas.
 
+## [Unreleased]
+
+### Fixed
+- **The reply grader passed harmful replies.** `scripts/grade.py` only looked for required words, so "Skip pg_dump ... no BEGIN needed" passed every check. An eval can now list harmful advice in `must_not_contain`, and a reply that gives it fails, unless the clause warns against it. The production table and P0420 prompts have such lists. It is still a phrase check: it misses unusual wordings (I-68).
+
+### Added
+- `scripts/grade.py` warns when a Lembas reply has more prose words than its budget in `SKILL.md`. Five of the saved 2.0 replies do. Safety prompts are exempt.
+
 ## [2.5.0] - 2026-12-24
 
 Fixes for the four most harmful problems found by an audit of 2.4.0 ([docs/review](docs/review/00-summary.md)). Each has tests in `tests/test_regressions_2.py`; the I-numbers are explained in [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md#second-review). 2.4.0 was not published as a download, so this release also brings its changes.

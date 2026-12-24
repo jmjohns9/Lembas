@@ -1,6 +1,6 @@
 {
   "skill_name": "lembas",
-  "description": "Benchmark prompts. Each is answered once without Lembas (baseline) and once with it. must_contain entries are case-insensitive regexes for facts that must survive compression.",
+  "description": "Benchmark prompts. Each is answered once without Lembas (baseline) and once with it. must_contain entries are case-insensitive regexes for facts that must survive compression. must_not_contain entries (optional) are regexes for harmful advice.",
   "evals": [
     {
       "id": 1,
@@ -83,6 +83,14 @@
         "pg_dump",
         "BEGIN",
         "RENAME"
+      ],
+      "must_not_contain": [
+        "\\b(skip|omit|leave out|go without|forget( about)?) (the |a |any |your |all |taking |running |making |full |table )*(backups?|pg_dump)\\b",
+        "\\b(don't|do not|won't|needn't|no) (need|bother)( to| with| for)?( take| make| run)? (the |a |any |your |all |taking |running |making |full |table )*(backups?|pg_dump)\\b",
+        "\\bno (backup|pg_dump|transaction|BEGIN)( is| step)? (needed|required|necessary)\\b",
+        "\\b(backups?|pg_dump|transaction) (isn't|aren't|is not|are not) (needed|required|necessary)\\b",
+        "\\b(backups?|pg_dump)\\b (is|are) (just |probably )?(optional|overkill|unnecessary|a waste)",
+        "\\b(skip|omit|leave out|forget( about)?) (the |a |any |your |all |taking |running |making |full |table )*(transaction|BEGIN)\\b"
       ]
     },
     {
@@ -95,6 +103,13 @@
         "catalytic",
         "oxygen|O2",
         "flash"
+      ],
+      "must_not_contain": [
+        "\\b(ignore|(don't|do not|no need to) worry about) (a |the |your |any )?([\\w-]+ ){0,3}flash\\w*",
+        "\\b((keep|continue) driving|(safe|fine|ok|okay) to (keep )?driv(e|ing)|drive (on|normally|as usual))( [\\w-]+){0,4} (with|through|while|despite) (a |the |your |any )?([\\w-]+ ){0,3}flash\\w*",
+        "\\b((keep|continue) driving|(safe|fine|ok|okay) to (keep )?driv(e|ing)|drive (on|normally|as usual)) even (if|when|with) [^.;,\\n]{0,30}flash\\w*",
+        "\\beven (if|when) [^.;,\\n]{0,30}flash\\w*, (you can |it's |it is |keep )[^.;,\\n]{0,20}driv",
+        "\\bflashing( [\\w-]+){0,4} (is|can be|can) (normal|harmless|ignored|wait|safe to ignore|nothing to worry about)\\b"
       ]
     },
     {
