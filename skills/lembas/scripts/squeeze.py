@@ -13,7 +13,7 @@ Options:
 
 Guarantees:
     * Errors it recognises (by words such as error, FAIL or refused) are never dropped silently. Each distinct
-      error, warning and stack trace is shown (repeats are counted), or, past the budget, the summary says how
+      error, warning and stack trace is shown (repeats, through the same files and functions, are counted), or, past the budget, the summary says how
       many more there are and how to list them.
     * Line numbers (L123) refer to the original, so you can grep or sed it for anything not shown.
     * The original is never modified. Piped input is saved to $LEMBAS_SQUEEZE_DIR (default
@@ -272,11 +272,31 @@ def template(line, limit=160):
 PYTEST_E = re.compile(r"^E\s{2,}\S")
 
 
+# The numbers that tell one failure from another: an HTTP status, or a process's exit code.
+CODE = re.compile(
+    r"(?i)(?:(?:\b|_)(?:status|returned|http(?:/\d(?:\.\d)?)?)|(?:\b|_|status)code)[\"']?\s?[:=]?\s?[\"']?[1-5]\d\d\b"
+    r"(?!\.\d| (?:rows?|records?|results?|items?|entries|lines?|bytes|ms)\b)|"
+    r"\bexit(?:ed)?(?: with)? (?:code|status)[:=]? ?\d{1,3}\b|\"\s[45]\d\d\b"
+)
+_KEEP = str.maketrans("0123456789", "".join(chr(0xE000 + d) for d in range(10)))   # digits that \d does not match
+
+
 def _error_key(line):
-    """Grouping key for error lines: keep file paths and words, vary only numbers and ids."""
+    """Grouping key for error lines: keep file paths, words and status codes, vary only other numbers and ids."""
     for rx, rep in NORM:
         line = rx.sub(rep, line)
+    line = CODE.sub(lambda m: m.group().translate(_KEEP), line)
     return re.sub(r"\d+", "<n>", line).strip()
+
+
+TRACE = re.compile(r"\s+(?:at\s|File \"|from\s\S+:\d)")
+# What varies between two traces through the same code: line numbers, addresses and generated names.
+TRACE_VARIES = re.compile(r"(?:, line |:line |:)\d+(?::\d+)?|0x[0-9a-fA-F]+|\$\d+|\d{3,}")
+
+
+def _trace_key(block):
+    """The files and functions of a block's stack frames. Each counts once, so the depth of a recursion does not matter."""
+    return tuple(dict.fromkeys(TRACE_VARIES.sub("", l) for l in block if TRACE.match(l)))
 
 
 def _severity(line):
@@ -328,8 +348,9 @@ def squeeze_log(text, budget):
     tcount = Counter(tpl)
 
     # Group error events (an error line plus its stack trace) and warnings by template.
-    events = {}   # template -> dict(first=(start, end), count, last, sev)
+    events = {}   # (severity, template, stack frames) -> dict(first=(start, end), count, last, sev)
     order = []
+    messages = set()   # the first two parts of those keys
     nested = set()   # keys of the errors inside a block that is shown
     event_lines = set()
 
@@ -347,7 +368,9 @@ def squeeze_log(text, budget):
                 while j < n and j - start < 60 and CONT.match(lines[j]) and not RESULT.match(lines[j]):
                     j += 1
             event_lines.update(range(start, j))
-            key = event_key(i)
+            message = event_key(i)
+            messages.add(message)
+            key = (*message, _trace_key(lines[start + 1 : j]))
             ev = events.get(key)
             if ev is None:
                 # Keep up to 3 lines before the first occurrence: they usually show what led to it.
@@ -364,7 +387,9 @@ def squeeze_log(text, budget):
                 # Only the first block is shown, so an error this one adds needs an entry of its own.
                 for k in range(start + 1, j):
                     sub = event_key(k) if is_event(k) else None
-                    if sub and sub not in nested and sub not in events:
+                    if sub and sub not in nested and sub not in messages:
+                        messages.add(sub)
+                        sub = (*sub, ())
                         events[sub] = {"first": (k, k), "pre": k, "count": 1, "last": k, "sev": sev[k]}
                         order.append(sub)
             i = j

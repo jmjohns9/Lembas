@@ -428,6 +428,64 @@ class I64_FailuresWithoutAnErrorWord(unittest.TestCase):
         self.assertLess(seconds(code), 5)
 
 
+class I65_DifferentFailuresAreNotRepeats(unittest.TestCase):
+    """Errors were grouped by a message with its numbers masked, so a new trace or status code was a "repeat"."""
+
+    def trace(self, path, func="load", line=10):
+        return ["ERROR [web] unhandled exception", "Traceback (most recent call last):",
+                f'  File "/srv/{path}", line {line}, in {func}', "KeyError: 'id'"]
+
+    def spread(self, blocks):
+        return view_of([line for b in blocks for line in FILL[:40] + b])
+
+    def test_a_different_stack_trace_is_shown_with_its_line(self):
+        for odd in (self.trace("b.py", line=99), self.trace("a.py", "save")):
+            with self.subTest(odd=odd[2]):
+                view = self.spread([self.trace("a.py")] * 30 + [odd] + [self.trace("a.py")] * 17)
+                self.assertIn(f"L{30 * 44 + 43} {odd[2]}", view)
+                self.assertIn("repeats 47×", view)
+                self.assertIn("(2 distinct)", view)
+
+    def test_every_common_trace_format(self):
+        for a, b in [("\tat com.x.Cart.load(Cart.java:10)", "\tat com.x.Cart.save(Cart.java:10)"),
+                     ("    at load (/srv/a.js:1:2)", "    at load (/srv/b.js:1:2)"),
+                     ("   at X.Load() in /srv/a.cs:line 3", "   at X.Save() in /srv/a.cs:line 3"),
+                     ("\tfrom /srv/a.rb:3:in `load'", "\tfrom /srv/b.rb:3:in `load'")]:
+            with self.subTest(b=b):
+                view = self.spread([["ERROR boom", a]] * 9 + [["ERROR boom", b]] + [["ERROR boom", a]] * 9)
+                self.assertIn(b, view)
+                self.assertIn("repeats 18×", view)
+
+    def test_a_different_status_or_exit_code_is_shown(self):
+        for text in ("ERROR upstream returned %s", "ERROR upstream status=%s after 7 ms", 'ERROR {"statusCode": %s}',
+                     "ERROR HTTP %s from api", 'x "GET /a HTTP/1.1" %s 12 error', "ERROR job exited with code %s",
+                     "ERROR step failed, exit status %s"):
+            with self.subTest(text=text):
+                view = self.spread([[text % 503]] * 30 + [[text % 401]] + [[text % 503]] * 18)
+                self.assertIn(text % 401, view)
+                self.assertIn("repeats 48×", view)
+
+    def test_repeats_that_differ_only_in_numbers_are_still_one_entry(self):
+        for make in (lambda i: [f"ERROR order {88000 + i} failed after {i} ms"],
+                     lambda i: [f"ERROR order {i} returned 503 in {i} ms"],
+                     lambda i: [f"ERROR query returned {100 + i % 400} rows, then failed"],
+                     lambda i: self.trace("a.py", line=i),
+                     lambda i: [f"ERROR order {i} failed", f"\tat com.x.Cart$$Lambda${i}/0x{i:08x}.run(Unknown Source)",
+                                f"\tat com.x.Cart.load(Cart.java:{i})"],
+                     # the same recursive call, to a depth that varies
+                     lambda i: ["ERROR too deep"] + [f"    at walk (/srv/a.js:{i}:2)"] * (1 + i % 9)):
+            blocks = [make(i) for i in range(1, 1001)]
+            with self.subTest(block=blocks[0]):
+                view = view_of([line for b in blocks for line in b + ["INFO tick"]])
+                self.assertIn("(1 distinct)", view)
+                self.assertIn("repeats 1000×", view)
+
+    def test_an_error_already_shown_as_a_block_is_not_listed_again_from_inside_another(self):
+        inner = ["ERROR lost", "    at load (/srv/a.js:1:2)"]
+        view = self.spread([inner, ["ERROR outer", "  x"], ["ERROR outer", "  ERROR lost"], *[["INFO x"]] * 20])
+        self.assertIn("(2 distinct)", view)
+
+
 class WordNotes(unittest.TestCase):
     def docx(self, heading=True):
         def note(tag, i, text, kind=""):
@@ -501,7 +559,14 @@ class ReviewFollowUps(unittest.TestCase):
     def test_a_stack_frame_named_after_an_exception_is_not_an_error_of_its_own(self):
         def block(frame):
             return ["ERROR job failed", "java.lang.IllegalStateException: x", f"    at org.app.{frame}Exception.<init>(E.java:1)"]
-        self.assertIn("(1 distinct)", view_of(FILL + block("Foo") + FILL + block("Bar") + FILL))
+        self.assertIn("(1 distinct)", view_of(FILL + block("Foo") + FILL + block("Foo") + FILL))
+        # Two traces are two errors (I-65), not three or four.
+        self.assertIn("(2 distinct)", view_of(FILL + block("Foo") + FILL + block("Bar") + FILL))
+        # In the part of a long trace that is left out, only errors are picked out, not such frames.
+        names = [a + b for a in "ABCDEFG" for b in "abcdefg"]
+        view = view_of(FILL + block("Foo") + [f"    at org.app.{x}Exception.<init>(E.java:1)" for x in names] + FILL)
+        self.assertIn("trace lines omitted]", view)
+        self.assertNotIn("DdException", view)
 
     def test_errors_in_unparsed_lines_and_in_records_with_a_status(self):
         recs = [json.dumps({"log": f"INFO tick {i}", "stream": "stdout", "status": "running"}) for i in range(1000)]

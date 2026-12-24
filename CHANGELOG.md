@@ -6,6 +6,7 @@ All notable changes to Lembas are listed here. Versions follow [Semantic Version
 
 ### Fixed
 - **Failures reported as "0 error lines".** `squeeze.py` now recognises `FAIL`, `not ok`, `✕` and similar marks, `undefined reference`, `No space left`, `OOMKilled` and non-zero exit codes as errors. A line such as `Failures: 3, Errors: 0` is no longer taken for a clean result. Before, a failing test in a `go test -v` run could be missing from the summary (I-64).
+- **Different failures counted as repeats.** In `squeeze.py`, an error with the same message but a different stack trace, HTTP status or exit code now gets its own entry. Before, only the first was shown and the others were counted as "this error repeats N×" (I-65).
 
 ### Changed
 - When no error is found, a log summary says "no lines matched the error words" instead of "0 error lines (0 distinct)".
