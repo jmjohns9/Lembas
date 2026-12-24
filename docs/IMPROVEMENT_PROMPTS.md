@@ -28,7 +28,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: all lines above have the stated severity in a test, the Go-style log test passes, and the full suite passes.
 
 ### IP-2: Stop merging different failures as repeats
-- Status: open
+- Status: done, not yet released (finding I-65)
 - Source: docs/review/05-enhancement-plan.md, item E2
 - Priority: high
 - Run with: Claude Opus 5.6 in the Lembas repo
