@@ -493,6 +493,8 @@ TEXT_KEYS = {"log", "message", "msg", "line", "_unparsed_line"}      # fields th
 STATUS_KEYS = re.compile(r"(?i)^(status|state|result|level|severity|conclusion|outcome|health)$")
 CODE_KEYS = re.compile(r"(?i)^(status_?code|http_?status|code|status)$")
 BAD_VALUE = re.compile(r"(?i)\b(error|fail(ed|ure)?|fatal|critical|denied|timeout|timed.out|cancel(l)?ed|unhealthy|down)\b")
+# What Kubernetes gives as the "reason" a container is waiting or has stopped, when that is a failure.
+BAD_REASON = re.compile(r"(?i)^(\w*(backoff|error)|errimage\w+|oomkilled|evicted|deadlineexceeded|containercannotrun)$")
 
 
 def _scalar(v):
@@ -518,7 +520,7 @@ def _flatten(obj, prefix="", depth=0, out=None):
 
 
 def _is_bad(item):
-    return isinstance(item, dict) and _is_bad_flat(_flatten(item))
+    return isinstance(item, dict) and _bad_field(_flatten(item)) is not None
 
 
 @lru_cache(maxsize=4096)
@@ -534,48 +536,146 @@ def _is_text_key(key):
     return key.rsplit(".", 1)[-1].lower() in TEXT_KEYS
 
 
-def _is_bad_flat(flat):
-    has_level, texts = False, []
+@lru_cache(maxsize=4096)
+def _is_level_key(key):
+    return key.rsplit(".", 1)[-1].lower() in ("level", "severity")
+
+
+def _is_bad_reason(key, v):
+    return isinstance(v, str) and key.endswith("reason") and key.rsplit(".", 1)[-1] == "reason" and bool(BAD_REASON.match(v))
+
+
+def _bad_field(flat, has_level=False):
+    """The first field of a flattened object that says something failed, or None."""
+    texts = []
     for k, v in flat.items():
         is_err, is_status, is_code = _key_roles(k)
-        has_level = has_level or (is_status and k.rsplit(".", 1)[-1].lower() in ("level", "severity"))
+        has_level = has_level or (is_status and _is_level_key(k))
         if isinstance(v, str) and _is_text_key(k):
-            texts.append(v)
+            texts.append(k)
         if is_err and v not in (None, "", [], {}, False, 0):
-            return True
+            return k
         if is_status and isinstance(v, str) and BAD_VALUE.search(v):
-            return True
+            return k
         if is_code and isinstance(v, int) and not isinstance(v, bool) and 400 <= v <= 599:
-            return True
+            return k
+        if _is_bad_reason(k, v):
+            return k
     # Container logs hold a whole log line in one field. A record that states its own level is taken at its word.
     if has_level:
-        return False
+        return None
     # One search over the whole text rules most records out, before the slower check line by line.
-    return any(_severity(line) == 2 for v in texts if ERR.search(v) or v.startswith("E  ") or "\nE  " in v
-               for line in v.split("\n"))
+    for k in texts:
+        v = flat[k]
+        if (ERR.search(v) or v.startswith("E  ") or "\nE  " in v) and any(_severity(line) == 2 for line in v.split("\n")):
+            return k
+    return None
 
 
 def _failure_kind(flat):
     """What a failing item says went wrong, with numbers and ids left out, so repeats can be told from new failures."""
-    return tuple((k, _error_key(str(v))) for k, v in flat.items() if any(_key_roles(k)) or _is_text_key(k))
+    return tuple((k, _error_key(str(v))) for k, v in flat.items()
+                 if any(_key_roles(k)) or _is_text_key(k) or _is_bad_reason(k, v))
 
 
-def _bad_repr(item, limit):
-    """One line per failing item with the identifying and error fields first, so clipping never hides them."""
-    if not isinstance(item, dict):
+MAX_NESTED = 20      # distinct nested failures looked for in one item
+
+
+def _nested_failures(item, flat):
+    """Failures inside the lists of an item, and below the levels _flatten reaches: [(place, flat object, its bad field)],
+    the first of each kind. A place is (parent place, object or list, key), which _place_path writes out."""
+    if flat is None:
+        todo, has_level = [(item, None)], False
+    else:
+        todo = [(v, (None, item, k)) for k, v in flat.items() if v and isinstance(v, (list, dict)) and not _key_roles(k)[0]]
+        if not todo:
+            return []
+        has_level = any(map(_is_level_key, flat))
+    found = {}
+    todo.reverse()
+    while todo and len(found) < MAX_NESTED:      # a stack, not recursion: JSON can be nested thousands deep
+        v, place = todo.pop()
+        if isinstance(v, list):
+            todo.extend((v[i], (place, v, i)) for i in range(len(v) - 1, -1, -1) if isinstance(v[i], (list, dict)))
+            continue
+        inner = _flatten(v)
+        bad = _bad_field(inner, has_level)
+        if bad is not None:
+            found.setdefault(_failure_kind(inner), ((place, v, bad), inner, bad))
+        todo.extend([(x, (place, v, k)) for k, x in inner.items()
+                     if x and isinstance(x, (list, dict)) and not _key_roles(k)[0]][::-1])
+    return list(found.values())
+
+
+def _jq_key(name):
+    return f".{name}" if re.match(r"^[A-Za-z_]\w*$", str(name)) else f"[{json.dumps(name)}]"
+
+
+def _names(obj, key):
+    """The separate field names behind a key that _flatten joined with dots."""
+    if key in obj:
+        return [key]
+    for k, v in obj.items():
+        if isinstance(v, dict) and key.startswith(f"{k}."):
+            rest = _names(v, key[len(k) + 1:])
+            if rest:
+                return [k, *rest]
+    return []
+
+
+def _place_path(place, base):
+    steps = []
+    while place:
+        place, obj, key = place
+        steps.append(f"[{key}]" if isinstance(key, int) else "".join(map(_jq_key, _names(obj, key))))
+    path = base + "".join(reversed(steps))
+    return path if path.startswith(".") else "." + path
+
+
+def _check(item, nested=True):
+    """(flat, nested failures, kind) of one array item or object value; the kind is None if nothing in it looks like a failure."""
+    flat = _flatten(item) if isinstance(item, dict) else None
+    inner = _nested_failures(item, flat) if nested and isinstance(item, (dict, list)) else []
+    if inner:
+        return flat, inner, (_failure_kind(flat or {}), *(_failure_kind(f) for _, f, _ in inner))
+    if flat is not None and _bad_field(flat) is not None:
+        return flat, inner, (_failure_kind(flat),)
+    return flat, inner, None
+
+
+def _is_name(key):
+    return key.lower() in ("id", "name", "key", "uuid", "metadata.name")
+
+
+def _bad_repr(item, limit, inner=(), base=""):
+    """One line per failing item with the identifying and error fields first, so clipping never hides them.
+    Nested failures follow the item's name, each with its full path."""
+    def field(k, v):
+        return f"{k}={json.dumps(v, ensure_ascii=False)}"
+
+    flat = _flatten(item) if isinstance(item, dict) else {}
+    if not flat and not inner:
         return clip(json.dumps(item, ensure_ascii=False), limit)
-    flat = _flatten(item)
 
     def rank(k):
         parts = k.lower().split(".")
-        if parts[-1] in ("id", "name", "key", "uuid") and len(parts) == 1:
+        if _is_name(k):
             return 0
         if parts[0] in ERR_KEYS or parts[-1] in ERR_KEYS or STATUS_KEYS.match(parts[-1]) or CODE_KEYS.match(parts[-1]):
             return 1
         return 2
     keys = sorted(flat, key=rank)
-    text = "; ".join(f"{k}={json.dumps(flat[k], ensure_ascii=False)}" for k in keys)
-    return clip(text, limit)
+    parts = [field(k, flat[k]) for k in keys]
+    if inner:
+        said = []
+        for place, f, bad in inner[:3]:
+            name = next((f" ({field(k, f[k])})" for k in f if _is_name(k) and k != bad), "")
+            said.append(clip(field(_place_path(place, base), f[bad]), 200) + clip(name, 60))
+        if len(inner) > 3:
+            said.append(f"{len(inner) - 3}{'+' if len(inner) == MAX_NESTED else ''} more kinds of failure inside")
+        names = sum(map(_is_name, keys))
+        parts = [clip(p, 60) for p in parts[:names]] + said + parts[names:]
+    return clip("; ".join(parts), limit)
 
 
 def _type(v):
@@ -625,20 +725,21 @@ def _field_summary(values, total, str_len):
     return ", ".join(parts)
 
 
-def _array_facts(arr, cache):
+def _array_facts(arr, cache, nested):
     """What _render_array needs about an array that does not depend on the detail level. squeeze_json
     renders at up to five levels, so this is worked out once per array: each object is flattened once,
-    for both its fields and the failure check, and each field's values are gathered in one pass."""
+    for both its fields and the failure check, and each field's values are gathered in one pass.
+    bad maps the index of each failing item to its nested failures."""
     if id(arr) in cache:
         return cache[id(arr)]
-    flats, bad, kinds = [], [], {}
+    flats, bad, kinds = [], {}, {}
     for i, x in enumerate(arr):
-        if isinstance(x, dict):
-            flat = _flatten(x)
+        flat, inner, kind = _check(x, nested)
+        if flat is not None:
             flats.append(flat)
-            if _is_bad_flat(flat):
-                bad.append(i)
-                kinds.setdefault(_failure_kind(flat), i)
+        if kind is not None:
+            bad[i] = inner
+            kinds.setdefault(kind, i)
     values = {}   # field -> its values, in item order; keys in order of first appearance
     for flat in flats:
         for k, v in flat.items():
@@ -647,11 +748,40 @@ def _array_facts(arr, cache):
     return cache[id(arr)]
 
 
+def _render_failures(obj, path, L, out, pad, cache):
+    """Report the failures in an object that is not printed in full."""
+    if id(obj) not in cache:
+        bad, kinds = {}, {}
+        for k, v in obj.items():
+            item = {k: v} if _scalar(v) else v
+            _, inner, kind = _check(item)
+            if kind is not None:
+                bad[k] = item, inner
+                kinds.setdefault(kind, k)
+        cache[id(obj)] = bad, list(kinds.values())
+    bad, kinds = cache[id(obj)]
+    if bad:
+        names = ", ".join(clip(json.dumps(k, ensure_ascii=False), 60) for k in list(bad)[:6])
+        out.append(f"{pad}values that look like errors or failures: {len(bad)} (keys {names}{'…' if len(bad) > 6 else ''})")
+        for k in _pick(bad, kinds, L["bad"]):
+            item, inner = bad[k]
+            out.append(f"{pad}  [{json.dumps(k, ensure_ascii=False)}] {_bad_repr(item, L['line'], inner, path + _jq_key(k))}")
+
+
+def _pick(bad, kinds, most):
+    """Which failures to print: one of each kind comes first, so a common failure cannot crowd out a rare one."""
+    picked = set(kinds[:most])
+    more = [k for k in list(bad)[: 2 * most] if k not in picked]
+    picked.update(more[: most - len(picked)])
+    return [k for k in bad if k in picked]
+
+
 def _render_json(v, path, depth, L, out, ind, cache):
     pad = "  " * ind
     if isinstance(v, dict):
         if depth >= L["depth"]:
             out.append(f"{pad}{{{len(v)} keys: {', '.join(list(v)[:10])}}}")
+            _render_failures(v, path, L, out, pad, cache)
             return
         keys = list(v)
         if len(keys) > L["keys"]:
@@ -664,7 +794,7 @@ def _render_json(v, path, depth, L, out, ind, cache):
             if hidden and idx == len(keys_shown):
                 out.append(f"{pad}… {hidden} keys not shown (first: {keys[len(keys_shown)]}, last: {keys[-4]}); last 3 keys:")
             x = v[k]
-            sub = f"{path}.{k}" if re.match(r"^[A-Za-z_]\w*$", str(k)) else f"{path}[{json.dumps(k)}]"
+            sub = path + _jq_key(k)
             if _scalar(x):
                 out.append(f"{pad}{k}: {_fmt(x, L['str'])}")
             elif isinstance(x, dict) and not x:
@@ -674,6 +804,8 @@ def _render_json(v, path, depth, L, out, ind, cache):
                 _render_json(x, sub, depth + 1, L, out, ind + 1, cache)
             else:
                 _render_array(x, sub, depth + 1, L, out, ind, k, cache)
+        if hidden:
+            _render_failures(v, path, L, out, pad, cache)
     elif isinstance(v, list):
         _render_array(v, path, depth, L, out, ind, None, cache)
     else:
@@ -700,7 +832,9 @@ def _render_array(arr, path, depth, L, out, ind, label, cache):
                 for i, _ in list(found.values())[: L["bad"]]:
                     out.append(f"{pad}  [{i}] {clip_event(arr[i], L['line'])}")
         return
-    flats, values, bad, kinds = _array_facts(arr, cache)   # kinds: the first item of each distinct failure
+    # kinds: the first item of each distinct failure. Lists inside lists can go thousands deep, and the search
+    # from the outer ones already covers them all.
+    flats, values, bad, kinds = _array_facts(arr, cache, nested=depth <= 6)
     out.append(f"{pad}{name}array[{n}] of {'objects' if len(flats) == n else 'mixed'} at {path or '.'}")
     pad2 = pad + "  "
     if flats and depth < L["depth"] + 1:
@@ -730,15 +864,11 @@ def _render_array(arr, path, depth, L, out, ind, label, cache):
         out.append(f"{pad2}[0]:")
         _render_json(arr[0], f"{path}[0]", depth + 1, L, out, ind + 2, cache)
     if bad:
-        # One item of each distinct failure comes first, so a common failure cannot crowd out a rare one.
-        picked = kinds[: L["bad"]]
-        if len(picked) < L["bad"]:
-            seen = set(picked)
-            picked = sorted(picked + [i for i in bad[: 2 * L["bad"]] if i not in seen][: L["bad"] - len(picked)])
+        picked = _pick(bad, kinds, L["bad"])
         distinct = f"{len(kinds)} distinct, " if 1 < len(kinds) and len(bad) > len(picked) else ""
-        out.append(f"{pad2}items that look like errors or failures: {len(bad)} ({distinct}indexes {', '.join(map(str, bad[:12]))}{'…' if len(bad) > 12 else ''})")
+        out.append(f"{pad2}items that look like errors or failures: {len(bad)} ({distinct}indexes {', '.join(map(str, list(bad)[:12]))}{'…' if len(bad) > 12 else ''})")
         for i in picked:
-            out.append(f"{pad2}  [{i}] {_bad_repr(arr[i], L['line'])}")
+            out.append(f"{pad2}  [{i}] {_bad_repr(arr[i], L['line'], bad[i], f'{path}[{i}]')}")
     if n > 1 and L["samples"]:
         out.append(f"{pad2}[{n - 1}] {clip(json.dumps(arr[-1], ensure_ascii=False), L['line'])}")
 

@@ -486,6 +486,77 @@ class I65_DifferentFailuresAreNotRepeats(unittest.TestCase):
         self.assertIn("(2 distinct)", view)
 
 
+class I66_NestedJsonFailures(unittest.TestCase):
+    """Failures were looked for two levels into an array's items, never inside lists or in objects keyed by name."""
+
+    def pods(self, reason=None, where="waiting"):
+        items = [{"kind": "Pod", "metadata": {"namespace": "prod", "labels": {"app": "web"}, "name": f"web-{i}"},
+                  "status": {"phase": "Running", "containerStatuses": [
+                      {"name": "app", "restartCount": 0, "ready": True, "state": {"running": {"startedAt": "x"}}}]}}
+                 for i in range(300)]
+        if reason:
+            items[211]["metadata"]["name"] = "billing-7f9"
+            items[211]["status"]["containerStatuses"][0].update(restartCount=48, state={where: {"reason": reason}})
+        return {"kind": "List", "items": items}
+
+    def runs(self, bad=()):
+        return [{"id": f"run{i}", "steps": [{"name": n, "status": bad[i] if n == "test" and i in bad else "ok"}
+                                            for n in ("build", "test", "deploy")]} for i in range(400)]
+
+    def services(self, failed=()):
+        return {f"svc-{i}": {"status": "failed" if i in failed else "ok", "port": i} for i in range(10000)}
+
+    def view(self, obj, **kw):
+        return view_of(json.dumps(obj), "json", **kw)
+
+    def test_a_crash_looping_pod_is_shown_with_its_name_and_path(self):
+        path = ".items[211].status.containerStatuses[0].state"
+        for reason in ("CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError"):
+            self.assertIn(f'[211] metadata.name="billing-7f9"; {path}.waiting.reason="{reason}" (name="app")',
+                          self.view(self.pods(reason)))
+        for reason in ("OOMKilled", "Error"):
+            self.assertIn(f'{path}.terminated.reason="{reason}"', self.view(self.pods(reason, "terminated")))
+
+    def test_a_failed_step_is_shown_with_its_path(self):
+        view = self.view(self.runs({123: "failed"}))
+        self.assertIn("items that look like errors or failures: 1 (indexes 123)", view)
+        self.assertIn('[123] id="run123"; .[123].steps[1].status="failed" (name="test")', view)
+
+    def test_a_failure_in_an_object_keyed_by_name_is_shown(self):
+        view = self.view(self.services({7123}))
+        self.assertIn('values that look like errors or failures: 1 (keys "svc-7123")', view)
+        self.assertIn('["svc-7123"] status="failed"', view)
+        # the same with the failure one list further in, and with plain values
+        obj = self.services()
+        obj["svc-7123"]["checks"] = [{"ok": True}, {"error": "disk full"}]
+        self.assertIn('.["svc-7123"].checks[1].error="disk full"', self.view(obj))
+        self.assertIn('error="boom"', self.view({**{f"k{i}": "v" * 9 for i in range(2000)}, "error": "boom", "a": 1, "b": 2, "c": 3, "d": 4}))
+
+    def test_healthy_versions_report_no_failures(self):
+        healthy = [self.pods(), self.pods("ContainerCreating"), self.pods("Completed", "terminated"), self.runs(), self.services()]
+        for obj in healthy:
+            self.assertNotIn("look like errors", self.view(obj))
+
+    def test_a_record_with_a_level_is_taken_at_its_word_about_nested_text_too(self):
+        recs = [{"level": "info", "id": i, "parts": [{"message": "error budget is fine" if i else "ok"}]} for i in range(900)]
+        self.assertNotIn("look like errors", self.view(recs))
+
+    def test_one_of_each_nested_failure_comes_first(self):
+        bad = dict.fromkeys(range(300), "failed") | {350: "timed out"}
+        self.assertIn('.[350].steps[1].status="timed out"', self.view(self.runs(bad)))
+
+    def test_a_failure_below_the_depth_shown_is_still_reported(self):
+        obj = {"a": {"b": {"c": {"d": {"e": {"f": {"g h": {"state": "failed"}}}}}}}, "pad": ["x" * 90] * 200}
+        self.assertIn('["g h"] state="failed"', self.view(obj))
+        self.assertIn('.a.b.c.d.e.f["g h"].state="failed"', self.view(obj, budget=30))
+
+    def test_deep_nesting_is_not_slow_or_fatal(self):
+        code = ("import sys; sys.path.insert(0, %r); import squeeze; "
+                "squeeze.squeeze('[' * 5000 + '1' + ']' * 5000 + ' ' * 9000); "
+                "squeeze.squeeze('{\"a\":[' * 400 + '1' + ']}' * 400 + ' ' * 9000)" % os.path.dirname(squeeze.__file__))
+        self.assertLess(seconds(code), 5)
+
+
 class WordNotes(unittest.TestCase):
     def docx(self, heading=True):
         def note(tag, i, text, kind=""):
