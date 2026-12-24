@@ -542,7 +542,7 @@ class I66_NestedJsonFailures(unittest.TestCase):
         self.assertNotIn("look like errors", self.view(recs))
 
     def test_one_of_each_nested_failure_comes_first(self):
-        bad = dict.fromkeys(range(300), "failed") | {350: "timed out"}
+        bad = {**dict.fromkeys(range(300), "failed"), 350: "timed out"}
         self.assertIn('.[350].steps[1].status="timed out"', self.view(self.runs(bad)))
 
     def test_a_failure_below_the_depth_shown_is_still_reported(self):
