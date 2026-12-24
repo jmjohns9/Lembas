@@ -254,10 +254,10 @@ class SqueezeLog(unittest.TestCase):
 
     def test_empty_and_blank_input(self):
         body, facts = squeeze.squeeze_log("", 100)
-        self.assertEqual(facts, "0 lines, 0 error lines (0 distinct), 0 warnings")
+        self.assertEqual(facts, "0 lines, no lines matched the error words, 0 warnings")
         self.assertEqual(body, "")
         _, facts = squeeze.squeeze_log("\n\n\n", 100)
-        self.assertTrue(facts.startswith("3 lines, 0 error lines"), facts)
+        self.assertTrue(facts.startswith("3 lines, no lines matched the error words"), facts)
 
 
 class JsonHelpers(unittest.TestCase):

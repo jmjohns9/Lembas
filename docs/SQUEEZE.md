@@ -16,7 +16,7 @@ Every summary starts with one line that says it is a summary, gives the original
 
 ## Guarantees
 
-- **Errors are never dropped silently.** Every distinct error message is shown with its trace, or the summary says how many more exist and how to list them.
+- **Errors it recognises are never dropped silently.** Every distinct error message is shown with its trace, or the summary says how many more exist and how to list them. A line counts as an error by its words: `error`, `failed`, `FAIL`, `refused`, `not ok`, `✕`, a non-zero exit code and similar. A failure worded another way is treated as an ordinary line, so a log with no match says "no lines matched the error words", not that nothing failed.
 - **The original is never changed.** Piped input is saved to `$LEMBAS_SQUEEZE_DIR` (default `$TMPDIR/lembas-squeeze`). A UTF-16 file, such as PowerShell writes, also gets a saved UTF-8 copy, because `grep` can't search the original. The folder is readable by you only, because command output can contain secrets, and each copy is deleted after `$LEMBAS_SQUEEZE_KEEP_HOURS` hours (default 24; `0` saves nothing).
 - **Code, diffs and prose pass through unchanged** unless you force a type. Squeezing code would break edits.
 - **Small inputs pass through unchanged.** The default threshold is about 2,000 tokens.

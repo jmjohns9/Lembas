@@ -2,6 +2,14 @@
 
 All notable changes to Lembas are listed here. Versions follow [Semantic Versioning](https://semver.org). Reduction figures are the average token cut against the same prompts answered without Lembas.
 
+## [Unreleased]
+
+### Fixed
+- **Failures reported as "0 error lines".** `squeeze.py` now recognises `FAIL`, `not ok`, `✕` and similar marks, `undefined reference`, `No space left`, `OOMKilled` and non-zero exit codes as errors. A line such as `Failures: 3, Errors: 0` is no longer taken for a clean result. Before, a failing test in a `go test -v` run could be missing from the summary (I-64).
+
+### Changed
+- When no error is found, a log summary says "no lines matched the error words" instead of "0 error lines (0 distinct)".
+
 ## [2.4.0] - 2026-12-23
 
 A second full review of the code. Each fix has a test in `tests/test_regressions_2.py`; the I-numbers are explained in [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md#second-review).
