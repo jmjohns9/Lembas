@@ -2,7 +2,9 @@
 
 All notable changes to Lembas are listed here. Versions follow [Semantic Versioning](https://semver.org). Reduction figures are the average token cut against the same prompts answered without Lembas.
 
-## [Unreleased]
+## [2.5.0] - 2026-12-24
+
+Fixes for the four most harmful problems found by an audit of 2.4.0 ([docs/review](docs/review/00-summary.md)). Each has tests in `tests/test_regressions_2.py`; the I-numbers are explained in [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md#second-review). 2.4.0 was not published as a download, so this release also brings its changes.
 
 ### Fixed
 - **Failures reported as "0 error lines".** `squeeze.py` now recognises `FAIL`, `not ok`, `✕` and similar marks, `undefined reference`, `No space left`, `OOMKilled` and non-zero exit codes as errors. A line such as `Failures: 3, Errors: 0` is no longer taken for a clean result. Before, a failing test in a `go test -v` run could be missing from the summary (I-64).
@@ -12,6 +14,8 @@ All notable changes to Lembas are listed here. Versions follow [Semantic Version
 
 ### Changed
 - When no error is found, a log summary says "no lines matched the error words" instead of "0 error lines (0 distinct)".
+- The map of a PDF with running headers or footers has one more line, which quotes them.
+- Squeezing JSON with nested lists or very large objects takes longer (343 ms against 156 ms for 30,000 records with lists, and 195 ms against 61 ms for an object with 50,000 keys), because those parts are now checked for failures.
 
 ## [2.4.0] - 2026-12-23
 
@@ -200,7 +204,8 @@ Average reduction 58.1% on 5 prompts.
 ### Added
 - First draft: answer first, cut ceremony, shortest complete answer, prose over formatting, plain language, exact payload, keep negations, writing-task exemption, relax rules and a pre-send check.
 
-[2.4.0]: https://github.com/jmjohns9/lembas/releases/tag/v2.4.0
+[2.5.0]: https://github.com/jmjohns9/lembas/releases/tag/v2.5.0
+[2.4.0]: https://github.com/jmjohns9/lembas/tree/230a7bc2592512fcf10e620cf9289c91e38342bc
 [2.3.0]: https://github.com/jmjohns9/lembas/releases/tag/v2.3.0
 [2.2.2]: https://github.com/jmjohns9/lembas/releases/tag/v2.2.2
 [2.2.1]: https://github.com/jmjohns9/lembas/releases/tag/v2.2.1

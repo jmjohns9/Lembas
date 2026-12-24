@@ -47,4 +47,5 @@ Add an entry to `evals/evals.json` with a unique `id`, a descriptive `name`, a `
 
 1. Move the "Unreleased" changelog entries under a new version heading.
 2. Copy the final replies to `evals/results/<version>/` and update the tables in `README.md` and `docs/BENCHMARKS.md`.
-3. Run `scripts/package.sh`, tag the commit (`git tag v1.1.0`) and attach `dist/lembas.skill` to the GitHub release.
+3. Run the tests on Python 3.8, the oldest version supported. CI can't: its runners start at 3.10.
+4. Run `scripts/package.sh`, tag the commit (`git tag v1.1.0`) and attach `dist/lembas.skill`, `dist/ithildin.skill` and `dist/SHA256SUMS` to the GitHub release.

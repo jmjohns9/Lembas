@@ -3,7 +3,7 @@
 Ready to paste into a new Claude Code session in the Lembas repo. Each prompt stands alone. Written from the audit of 2.4.0 (`230a7bc`) on 2026-12-24. Do them in order; IP-7 can also go first.
 
 ### IP-1: Recognise failures that lack a listed error word
-- Status: done, not yet released (finding I-64)
+- Status: done in 2.5.0 (finding I-64)
 - Source: docs/review/05-enhancement-plan.md, item E1
 - Priority: greatest weakness
 - Run with: Claude Opus 5.6 in the Lembas repo
@@ -28,7 +28,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: all lines above have the stated severity in a test, the Go-style log test passes, and the full suite passes.
 
 ### IP-2: Stop merging different failures as repeats
-- Status: done, not yet released (finding I-65)
+- Status: done in 2.5.0 (finding I-65)
 - Source: docs/review/05-enhancement-plan.md, item E2
 - Priority: high
 - Run with: Claude Opus 5.6 in the Lembas repo
@@ -52,7 +52,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: both examples and the 1,000-repeat case are tests and pass, with timings reported.
 
 ### IP-3: Make Ithildin say what it did not read
-- Status: done, not yet released (finding I-67)
+- Status: done in 2.5.0 (finding I-67)
 - Source: docs/review/05-enhancement-plan.md, item E3
 - Priority: high
 - Run with: Claude Opus 5.6 in the Lembas repo
@@ -77,7 +77,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: one test per case passes and existing golden files are unchanged, apart from files that contain such parts.
 
 ### IP-4: Find failures nested in JSON
-- Status: done, not yet released (finding I-66)
+- Status: done in 2.5.0 (finding I-66)
 - Source: docs/review/05-enhancement-plan.md, item E4
 - Priority: high
 - Run with: Claude Opus 5.6 in the Lembas repo
