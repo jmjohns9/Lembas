@@ -118,8 +118,11 @@ TS_START = re.compile(
 LEVEL = re.compile(r"\b(TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|ERR|FATAL|CRITICAL|SEVERE|PASSED|FAILED)\b")
 CODE_LINE = re.compile(
     r"^\s*(def |class |import |from \S+ import|function\b|const |let |var |return\b|if\s*\(|for\s*\(|"
-    r"#include|package |public |private |func |fn |use |pub |@\w+|\}|\{$)|[;{]\s*$"
+    r"#\s*(?:include|define|ifn?def|undef|endif|pragma)\b|package |public |private |func |fn |use |pub |@\w+|\}|\{$)|[;{]\s*$"
 )
+# A place in a file, as compilers, test runners and stack traces print it: "app.c:12:7:", "--> src/lib.rs:3:5",
+# 'File "x.py", line 3', "at f (x.js:1:2)". Their output quotes code; source files hardly ever have such lines.
+LOCATION = re.compile(r"^\s*(?:-->\s*)?[^\s:]*[A-Za-z_][^\s:]*:\d+(?::\d+)?(?::|\s|$)|^\s+(?:at\s\S|File \")")
 
 
 def _is_json_obj(line):
@@ -188,10 +191,15 @@ def detect(text, name=None, parsed=None):
     nonblank = [l for l in sample if l.strip()] or [""]
     stamped = sum(bool(TS_START.match(l) or LEVEL.search(l)) for l in nonblank) / len(nonblank)
     codey = sum(bool(CODE_LINE.search(l)) for l in nonblank) / len(nonblank)
-    if codey >= 0.3 and stamped < 0.2:
-        return "code"
     if stamped >= 0.2:
         return "log"
+    if codey >= 0.05:
+        # Source files repeat themselves too, so the rules below would call many of them logs.
+        located = sum(bool(LOCATION.match(l)) for l in nonblank) / len(nonblank)
+        if located < 0.1:
+            problems = sum(bool(_severity(l)) for l in nonblank) / len(nonblank)
+            if codey >= 0.3 or problems < 0.15:
+                return "code"
     firsts = Counter(l.split(None, 1)[0] for l in nonblank if l.split())
     if len(nonblank) >= 50 and firsts and firsts.most_common(1)[0][1] >= 0.5 * len(nonblank):
         return "log"

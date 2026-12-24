@@ -101,7 +101,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: three failing and three healthy cases are tests and pass, with timings reported.
 
 ### IP-5: Keep source code out of the summariser
-- Status: open
+- Status: done, not yet released (finding I-69)
 - Source: docs/review/05-enhancement-plan.md, item E6
 - Priority: low
 - Run with: Claude Opus 5.6 in the Lembas repo
