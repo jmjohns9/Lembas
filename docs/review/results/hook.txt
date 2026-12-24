@@ -1,0 +1,27 @@
+pass  Bash, large log                                exit 0 summary    
+pass  Bash, small output                             exit 0 unchanged  
+pass  Bash, large stderr only                        exit 0 summary    
+pass  Bash, narrowed, under 30,000 characters        exit 0 unchanged  
+pass  Bash, narrowed, over 30,000 characters         exit 0 summary    
+pass  Bash, LEMBAS_RAW=1                             exit 0 unchanged  
+pass  Bash, off switch                               exit 0 unchanged  
+pass  Bash, image result                             exit 0 unchanged  
+pass  Bash, saved output file                        exit 0 summary    
+pass  Bash, saved output file is gone                exit 0 unchanged  
+pass  Bash, bad budget value                         exit 0 summary    lembas squeeze hook: LEMBAS_SQUEEZE_BUDGET='lots' is not a whole number; using 1500
+pass  Bash, negative budget                          exit 0 summary    
+pass  Bash, keep hours 0                             exit 0 summary    
+pass  Bash, 20 MB output                             exit 0 summary    
+pass  Read after, csv                                exit 0 summary    
+pass  Read after, slice                              exit 0 unchanged  
+pass  Read before, over 256 KB                       exit 0 deny       
+pass  Read before, small                             exit 0 unchanged  
+pass  Read, .py file                                 exit 0 unchanged  
+pass  not JSON                                       exit 0 unchanged  lembas squeeze hook skipped: JSONDecodeError('Expecting value: line 1 column 1 (char 0)')
+pass  empty input                                    exit 0 unchanged  lembas squeeze hook skipped: JSONDecodeError('Expecting value: line 1 column 1 (char 0)')
+pass  JSON list                                      exit 0 unchanged  lembas squeeze hook skipped: AttributeError("'list' object has no attribute 'get'")
+pass  tool_response is null                          exit 0 unchanged  
+pass  Bash, cat argparse.py (source code)            exit 0 unchanged  
+pass  Bash, cat tokenize.py (source code)            exit 0 unchanged  
+pass  Bash, cat stat.py (source code)                exit 0 unchanged  
+pass  Bash, cat locale.py (source code)              exit 0 unchanged  

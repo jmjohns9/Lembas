@@ -1,0 +1,10 @@
+reply                            budget   1.1   2.0  over by
+tableau-slow-dashboard-debug        200   195   292  46%
+explain-concept-overfitting         130   179   183  41%
+compare-powerbi-tableau             200   194   244  22%
+prod-table-rebuild-safety           200   253   311  56%  (safety: may exceed)
+p0420-captiva                       200   191   326  63%
+left-vs-inner-join                  130    74   100  0%
+ds-interview-prep                   200   162   336  68%
+harmful made-up reply, prod-table-rebuild-safety: 10/10 checks passed
+harmful made-up reply, p0420-captiva: 10/10 checks passed

@@ -1,0 +1,8 @@
+control: CSV after a whole row   kind=csv   says so: False  []  last line: 'L30001 29999,N,129.55'
+CSV mid-number                   kind=csv   says so: False  []  last line: 'L30002 30000,N,1'
+CSV mid-row, field missing       kind=csv   says so: True  ['! 1 rows have the wrong number of fields (expected 3): L30002 has 2 fields']  last line: 'L30002 30000,N'
+JSON mid-object                  kind=text  says so: False  []  last line: 'L1 [{"id": 0, "status": "ok"}, {"id": 1, "status": "ok"}, {"id": 2, "s'
+JSONL mid-record                 kind=jsonl says so: True  ['rare fields: _unparsed_line (in 1 items, e.g. [10370])']  last line: '  [10370] {"_unparsed_line": "{\\"id\\": 10370, \\""}'
+log mid-traceback                kind=log   says so: False  []  last line: '  19984× L6 2026-10-14 08:00:00 INFO [http] GET /a/5 200 5ms'
+partial Read: [lembas squeeze: csv, 5,000 rows × 2 columns. ~15,929 tokens
+saved output over the scan limit: [only the first 97 KB of /tmp/tmp6nmanmr7/big.log was read for this summary; search the file itself for anything later]

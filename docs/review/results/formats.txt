@@ -1,0 +1,23 @@
+FAIL  DOCX header                                  exit 0 hits 0 []
+FAIL  DOCX footer                                  exit 0 hits 0 []
+FAIL  DOCX comment                                 exit 0 hits 0 []
+pass  DOCX text box                                exit 0 hits 1 []
+FAIL  PPTX speaker notes                           exit 0 hits 0 []
+pass  PPTX grouped shape                           exit 0 hits 1 []
+FAIL  PPTX chart labels                            exit 0 hits 0 []
+FAIL  PPTX SmartArt                                exit 0 hits 0 []
+pass  PDF, no text layer                           exit 0 hits 0 ['NOTE: Little or no text layer: this looks like a scanned PDF. OCR it first (for example `ocrmypdf in.pdf out.pdf`) or read pages as images.']
+FAIL  PDF, 6 of 20 pages have no text              exit 0 hits 0 []
+FAIL  PDF, warning repeated on every page          exit 0 hits 0 []
+pass  PDF, word hyphenated across lines            exit 0 hits 1 []
+FAIL  typographic apostrophe, straight query       exit 0 hits 0 []
+FAIL  bold word inside the phrase                  exit 0 hits 0 []
+pass  squeeze: UTF-8 with BOM                      exit 0 b'[lembas squeeze: log, 3,001 lines, 1 error lines (1 distinct'
+pass  squeeze: UTF-16                              exit 0 b'[lembas squeeze: log, 3,001 lines, 1 error lines (1 distinct'
+pass  squeeze: CRLF                                exit 0 b'[lembas squeeze: log, 3,001 lines, 1 error lines (1 distinct'
+pass  squeeze: mixed line endings                  exit 0 b'[lembas squeeze: log, 3,001 lines, 1 error lines (1 distinct'
+pass  squeeze: empty                               exit 0 b'\n'
+pass  squeeze: whitespace                          exit 0 b' \n\t\n'
+pass  squeeze: one 5 MB line                       exit 0 b'[lembas squeeze: log, 1 lines, 1 error lines (1 distinct), 0'
+pass  squeeze: JSON 5,000 levels deep              exit 0 b'[lembas squeeze: text, 1 lines, head and tail only. ~3,334 t'
+pass  squeeze: Unicode column names                exit 0 b'[lembas squeeze: csv, 4,000 rows \xc3\x97 2 columns. ~5,336 tokens'
