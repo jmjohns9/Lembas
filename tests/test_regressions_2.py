@@ -557,6 +557,107 @@ class I66_NestedJsonFailures(unittest.TestCase):
         self.assertLess(seconds(code), 5)
 
 
+class I67_IthildinSaysWhatItDidNotRead(unittest.TestCase):
+    """Content was left out without a word, so "0 hits" read as "not in the document"."""
+
+    W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    A = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+
+    def office(self, name, extra, heading=True):
+        """A small Word file or two-slide deck with `extra` parts added."""
+        path = support.tmp("regressions2", name)
+        if name.endswith(".docx"):
+            style = '<w:pPr><w:outlineLvl w:val="0"/></w:pPr>' if heading else ""
+            support.make_docx(path, f"<w:p>{style}<w:r><w:t>Scope</w:t></w:r></w:p><w:p><w:r><w:t>Body text.</w:t></w:r></w:p>")
+        else:
+            support.make_pptx(path, [("Slide 1", ["Body text."], None), ("Slide 2", [], None)])
+        with zipfile.ZipFile(path, "a") as z:
+            for part, xml in extra.items():
+                z.writestr(part, xml)
+        return path
+
+    def para(self, root, *texts):
+        return f"<w:{root} {self.W}>" + "".join(f"<w:p><w:r><w:t>{t}</w:t></w:r></w:p>" for t in texts) + f"</w:{root}>"
+
+    def assertSaid(self, path, *texts):
+        """The map, and a search that finds nothing, both name each text; a search that finds something does not."""
+        for out in (ith("map", path), ith("find", path, "zzz")):
+            for text in texts:
+                self.assertIn(text, next((l for l in out.split("\n") if l.startswith("NOTE: ")), ""), out)
+
+    def test_word_headers_and_footers_are_read_once_under_their_own_heading(self):
+        parts = {"word/header1.xml": self.para("hdr", "Limit 5 bar", "Rev C"), "word/header2.xml": self.para("hdr", "Limit 5 bar"),
+                 "word/footer1.xml": self.para("ftr", "Confidential", ""), "word/footer2.xml": self.para("ftr", "3")}
+        path = self.office("hdr.docx", parts)
+        doc = ithildin.load(path)
+        self.assertEqual([t for _, t in doc.lines], ["Scope", "Body text.", "Headers and footers", "Limit 5 bar", "Rev C", "Confidential"])
+        self.assertEqual(doc.headings[-1]["title"], "Headers and footers")
+        self.assertIn("1 hits in 1 sections (S2)", ith("find", path, "limit 5 bar"))
+        self.assertEqual(ithildin.load(self.office("hdr2.docx", parts, heading=False)).headings, [])
+
+    def test_unread_word_parts_are_named(self):
+        path = self.office("cmt.docx", {"word/comments.xml": self.para("comments", "").replace("<w:p>", '<w:comment w:id="1"><w:p>')
+                                        .replace("</w:p>", "</w:p></w:comment>").replace("<w:t></w:t>", "<w:t>Do not ship</w:t>"),
+                                        "word/charts/chart1.xml": "<c/>", "word/diagrams/data1.xml": "<d/>"})
+        self.assertSaid(path, "comments", "chart labels", "SmartArt")
+        self.assertNotIn("NOTE", ith("find", path, "body"))
+        # Word writes the part even when there are no comments; a header that cannot be read is named, not fatal
+        self.assertNotIn("NOTE", ith("map", self.office("cmt0.docx", {"word/comments.xml": self.para("comments")})))
+        self.assertSaid(self.office("hdr3.docx", {"word/header1.xml": "<broken"}), "headers and footers")
+
+    def test_unread_slide_parts_are_named_with_their_slides(self):
+        def notes(text):
+            return (f'<p:notes {self.A}><p:sp><p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>{text}</a:t>'
+                    '</a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="sldNum"/></p:nvPr></p:nvSpPr><p:txBody><a:p>'
+                    '<a:fld><a:t>2</a:t></a:fld></a:p></p:txBody></p:sp></p:notes>')
+
+        def rels(*targets):
+            return "<Relationships>" + "".join(f'<Relationship Id="r{i}" Target="{t}"/>' for i, t in enumerate(targets)) + "</Relationships>"
+        path = self.office("unread.pptx", {
+            "ppt/notesSlides/notesSlide1.xml": notes(""), "ppt/notesSlides/notesSlide2.xml": notes("Say this"),
+            "ppt/charts/chart1.xml": "<c/>", "ppt/charts/style1.xml": "<c/>", "ppt/diagrams/data1.xml": "<d/>",
+            "ppt/slides/_rels/slide1.xml.rels": rels("../notesSlides/notesSlide1.xml", "../charts/chart1.xml"),
+            "ppt/slides/_rels/slide2.xml.rels": rels("../notesSlides/notesSlide2.xml", "/ppt/charts/chart1.xml")})
+        self.assertSaid(path, "speaker notes (slide 2)", "chart labels (slides 1-2)", "SmartArt text")
+        self.assertNotIn("NOTE", ith("map", self.office("plain.pptx", {"ppt/notesSlides/notesSlide1.xml": notes("")})))
+
+    def pdf(self, pages):
+        result = mock.Mock(returncode=0, stdout="".join("\n".join(p) + "\n\f" for p in pages))
+        with mock.patch.object(ithildin.shutil, "which", return_value="/usr/bin/pdftotext"), \
+                mock.patch.object(ithildin, "_run", return_value=result), mock.patch.dict(sys.modules, {"pypdf": None}):
+            doc = ithildin.extract_pdf("/x.pdf")
+        ithildin.finish(doc)
+        return doc
+
+    def body(self, i):
+        return [f"Topic {'abcdefghijklmnopqrstuvwxyz'[i]} is about part {'zyxwvutsrqponmlkjihgfedcba'[i]} and how to look after it.",
+                f"Replace {'abcdefghijklmnopqrstuvwxyz'[i]} each year, before the next shift begins, and log it."]
+
+    def test_pages_without_text_are_listed(self):
+        for footer in ([], ["Page 7"]):         # a scanned page often has a printed page number added
+            doc = self.pdf([(self.body(i) if i not in (3, 14, 15, 16) else []) + footer for i in range(20)])
+            for out in (ithildin.render_map(doc, 2500), ithildin.render_find(doc, ["zzz"], False, 20, 0)):
+                self.assertIn("NOTE: No text found on pages 4, 15-17", out)
+        self.assertEqual(self.pdf([self.body(i) for i in range(6)]).notes, [])
+
+    def test_removed_running_lines_are_quoted_once(self):
+        doc = self.pdf([["Do not run above 5 bar", *self.body(i), f"Page {i + 1}"] for i in range(8)])
+        for out in (ithildin.render_map(doc, 2500), ithildin.render_find(doc, ["run above 5 bar"], False, 20, 0)):
+            self.assertEqual(out.count("Do not run above 5 bar"), 1, out)
+            self.assertNotIn('"Page 1"', out)
+        # page numbers alone are not worth a note
+        self.assertEqual(self.pdf([[*self.body(i), f"Page {i + 1} of 8"] for i in range(8)]).notes, [])
+
+    def test_straight_and_curly_quotes_match_each_other(self):
+        path = doc_file("quotes.md", "# A\n\nThe Landlord\u2019s Consent is needed.\n\nSold \u201cas is\u201d here.\n\nThe tenant's \"own\" risk.\n")
+        for pattern in ("Landlord's Consent", "landlord\u2019s", '"as is"', "\u201cas is\u201d", "tenant\u2019s \u201cown\u201d"):
+            self.assertIn(f"{pattern!r}: 1 hits", ith("find", path, pattern))
+        self.assertIn("1 hits", ith("find", path, "--regex", "landlord'?s"))
+        self.assertIn("The Landlord\u2019s Consent is needed.", ith("find", path, "Landlord's"))     # shown as written
+        long = doc_file("quotes2.md", "x " * 400 + "the Landlord\u2019s Consent " + "y " * 400)
+        self.assertIn("Landlord\u2019s Consent", ith("find", long, "Landlord's Consent"))
+
+
 class WordNotes(unittest.TestCase):
     def docx(self, heading=True):
         def note(tag, i, text, kind=""):

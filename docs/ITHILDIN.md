@@ -31,7 +31,7 @@ python3 skills/ithildin/scripts/ithildin.py table manual.pdf T36                
 
 **map** prints one header line (size, section and table counts, where the outline came from), then the outline: section id, title, page range (or line range for formats without pages), word count and a one-line gist, which is the section's first sentence. Then come tables and figures with their pages, and defined terms. It fits the outline to `--budget` tokens (default 2,500) by collapsing deeper levels into "12 subsections" and dropping gists, deepest levels first. `--depth 2` limits the levels shown.
 
-**find** searches case-insensitively and reports, for each pattern, the hit count and the sections hit, then each hit with its page and section. It matches phrases that wrap across lines in a PDF, and cuts a long line around the match, with … where text is left out. `-C 2` adds context lines, `--regex` takes regular expressions, and `-n` caps hits per pattern (default 20).
+**find** searches case-insensitively, treats straight and curly quotes as the same, and reports, for each pattern, the hit count and the sections hit, then each hit with its page and section. It matches phrases that wrap across lines in a PDF, and cuts a long line around the match, with … where text is left out. `-C 2` adds context lines, `--regex` takes regular expressions, and `-n` caps hits per pattern (default 20).
 
 **read** prints the exact text of a section (with its subsections), a page range (`p31-34`) or a line range (`L120-180`), with `[p31]` markers where pages change. It stops at `--max-tokens` (default 8,000) and says exactly where to continue and which subsections remain. When several sections share the number you ask for, it reads the first and names the others.
 
@@ -52,7 +52,7 @@ Running headers and footers are removed first (lines that recur at the top or bo
 | Format | Read with | Locations |
 |---|---|---|
 | PDF | `pdftotext` (poppler) if installed, otherwise pypdf; pypdf for bookmarks and type sizes; pdfplumber for tables | pages |
-| DOCX | standard library (zip and XML); footnotes and endnotes follow the text, marked `[^1]` and `[^e1]` | lines |
+| DOCX | standard library (zip and XML); footnotes and endnotes follow the text, marked `[^1]` and `[^e1]`, then page headers and footers, each once | lines |
 | PPTX | standard library | slides |
 | Markdown, HTML, text | standard library | lines |
 | RST, ODT, EPUB, RTF, LaTeX, AsciiDoc | pandoc, if installed | lines |
@@ -89,5 +89,8 @@ What this shows:
 - **Two-column PDFs and unusual layouts** can come out of text extraction in the wrong order. Page references stay correct; reading order within a page may not be.
 - **PDF tables need a caption** ("Table 3. …") to be listed in the map. Uncaptioned tables are still in the text and can be read by page.
 - **Headings that are bold but not larger, unnumbered and not in capitals** aren't detected in PDFs without bookmarks. The map then has fewer sections; `find` and page reads still work.
-- **PowerPoint speaker notes** aren't read.
+- **Some parts aren't read:** comments, chart labels and SmartArt in Word and PowerPoint files, and PowerPoint speaker notes. When a file has any, the map says so in a `NOTE` line, with slide numbers where the file gives them, and so does a search that finds nothing.
+- **PDF pages without text** (blank or scanned) are listed in a `NOTE` in the same way. A page with only a few recognized words isn't, and text inside images in any format isn't read or mentioned.
+- **Lines removed as running headers and footers** can't be found by `find` or `read`. A `NOTE` quotes the first eight of them, page numbers left out.
+- **Formatting inside a phrase** hides it from `find` in Markdown: `late fee` doesn't match `**late** fee`.
 - **Tasks that need every word** (proofreading, translation, a full summary) don't benefit; read section by section instead.
