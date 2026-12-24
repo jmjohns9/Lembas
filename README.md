@@ -73,13 +73,20 @@ Merge the JSON it prints into `~/.claude/settings.json`.
 
 - **Answers you can act on at once.** Every reply to a problem names the cause, gives the exact fix and how to confirm it, weighs the alternatives and says why the fix wins. Code, commands, paths and numbers are never shortened.
 - **Complete where it matters.** Safety warnings, irreversible actions, multi-step procedures and anything saved outside the chat keep every step.
-- **Big logs, JSON and CSV in a page.** `squeeze.py` shows every distinct error and warning, or says how many more there are. It counts repeats, profiles columns, flags outliers and points to the full original by line number.
-- **Long documents without reading them whole.** Ithildin maps PDFs, Word files (footnotes and endnotes included), decks, Markdown and HTML, finds terms with their page and section, and reads one section at a time.
+- **Big logs, JSON and CSV in a page.** `squeeze.py` shows every distinct error and warning it recognises, or says how many more there are. It counts repeats, profiles columns, flags outliers and points to the full original by line number.
+- **Long documents without reading them whole.** Ithildin maps PDFs, Word files (footnotes, endnotes, headers and footers included), decks, Markdown and HTML, finds terms with their page and section, and reads one section at a time.
 - **Nothing to install, nothing sent anywhere.** Both scripts are standard-library Python 3.8+ and run locally. Optional libraries improve PDF reading.
 
 ## What's new
 
-**[2.4.0](https://github.com/jmjohns9/lembas/releases/tag/v2.4.0)** is the latest release. A second full review of the code found and fixed 18 bugs, each with a test ([details](docs/CODE_REVIEW.md#second-review)). The ones you may have met:
+**[2.5.0](https://github.com/jmjohns9/lembas/releases/tag/v2.5.0)** is the latest release. An audit found failures and unread text that the tools left out without saying so ([details](docs/review/00-summary.md)). The four most harmful are fixed:
+
+- **Failing tests reported as "0 error lines".** `squeeze.py` now recognises `FAIL`, `not ok`, `✕`, non-zero exit codes and similar, and counts `Failures: 3, Errors: 0` as a failure.
+- **Different failures counted as repeats.** A new stack trace, HTTP status or exit code under the same message gets its own entry.
+- **Failures nested in JSON.** One crash-looping pod among 300 in `kubectl get pods -o json` is now shown, with its path.
+- **Ithildin says what it did not read:** comments, speaker notes, charts, PDF pages without text and repeated page lines. It also reads Word page headers and footers.
+
+It includes **2.4.0**, which had no download of its own. A second full review of the code found and fixed 18 bugs, each with a test ([details](docs/CODE_REVIEW.md#second-review)). The ones you may have met:
 
 - **Errors that went missing.** `squeeze.py` could leave out an error without saying so when a progress bar overwrote it, or when it was nested in a repeated error, far along a long line, or inside plain text or container logs.
 - **A hook that could freeze** on a command such as `git git git ...`. The time it takes now grows only in step with the length of the command.

@@ -1383,7 +1383,7 @@ def _excerpt(doc, i, rx, width=240):
 
 
 # Typographic quotes and the plain ones people type match each other. One character each, so positions still agree.
-QUOTES = str.maketrans(dict.fromkeys("‘’‚‛′", "'") | dict.fromkeys("“”„‟″", '"'))
+QUOTES = str.maketrans("‘’‚‛′“”„‟″", "'" * 5 + '"' * 5)
 
 
 def _plain_quotes(text):
