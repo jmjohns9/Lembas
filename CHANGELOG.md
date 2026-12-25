@@ -9,6 +9,7 @@ All notable changes to Lembas are listed here. Versions follow [Semantic Version
 - **The reply grader passed harmful replies.** `scripts/grade.py` only looked for required words, so "Skip pg_dump ... no BEGIN needed" passed every check. An eval can now list harmful advice in `must_not_contain`, and a reply that gives it fails, unless the clause warns against it. The production table and P0420 prompts have such lists. It is still a phrase check: it misses unusual wordings (I-68).
 
 ### Added
+- `tests/test_fidelity.py` hides one failure in realistic output (Go, Jest, TAP, Maven, stack traces, JSON, CSV, Word, PDF) and checks that the reader learns of it. Four known gaps in `squeeze.py` are recorded there as expected failures and listed in [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md#second-review).
 - `scripts/grade.py` warns when a Lembas reply has more prose words than its budget in `SKILL.md`. Five of the saved 2.0 replies do. Safety prompts are exempt.
 
 ### Changed
