@@ -79,7 +79,13 @@ Merge the JSON it prints into `~/.claude/settings.json`.
 
 ## What's new
 
-**[2.5.0](https://github.com/jmjohns9/lembas/releases/tag/v2.5.0)** is the latest release. An audit found failures and unread text that the tools left out without saying so ([details](docs/review/00-summary.md)). The four most harmful are fixed:
+**[2.6.0](https://github.com/jmjohns9/lembas/releases/tag/v2.6.0)** is the latest release. It improves the summaries of `squeeze.py` and its hook:
+
+- **Source code is left alone more often.** Code shown by a command was often taken for a log and summarised: about 20% of Python files in our samples, now 1% to 4%.
+- **A few bad cells no longer hide a CSV column's totals.** The column keeps its figures, and the summary lists the cells it left out, such as `"ERR" at L1502`.
+- **Input that was cut off is reported:** broken JSON, a log that stops inside a stack trace, and a CSV whose last value is shorter than the fixed form of its column.
+
+**[2.5.0](https://github.com/jmjohns9/lembas/releases/tag/v2.5.0)** followed an audit. The audit found failures and unread text that the tools left out without saying so ([details](docs/review/00-summary.md)). The four most harmful are fixed:
 
 - **Failing tests reported as "0 error lines".** `squeeze.py` now recognises `FAIL`, `not ok`, `✕`, non-zero exit codes and similar, and counts `Failures: 3, Errors: 0` as a failure.
 - **Different failures counted as repeats.** A new stack trace, HTTP status or exit code under the same message gets its own entry.
@@ -246,7 +252,7 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tests
 ```
 
-Expected: `Ran 618 tests` and `OK (expected failures=2)`. The expected failures are known gaps. One is the case [I-43](docs/CODE_REVIEW.md#i-43) leaves open: one chapter per page, numbered like the pages. The other is a CSV cut off inside a value of varying length, which `squeeze.py` can't tell from a whole one. Without the extra packages, `python3 -m unittest discover -s tests` still runs and skips the tests that need them.
+Expected: `Ran 619 tests` and `OK (expected failures=2)`. The expected failures are known gaps. One is the case [I-43](docs/CODE_REVIEW.md#i-43) leaves open: one chapter per page, numbered like the pages. The other is a CSV cut off inside a value of varying length, which `squeeze.py` can't tell from a whole one. Without the extra packages, `python3 -m unittest discover -s tests` still runs and skips the tests that need them.
 
 Coverage (98% of lines at the last run) and lint:
 

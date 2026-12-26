@@ -101,7 +101,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: three failing and three healthy cases are tests and pass, with timings reported.
 
 ### IP-5: Keep source code out of the summariser
-- Status: done, not yet released (finding I-69)
+- Status: done in 2.6.0 (finding I-69)
 - Source: docs/review/05-enhancement-plan.md, item E6
 - Priority: low
 - Run with: Claude Opus 5.6 in the Lembas repo
@@ -122,7 +122,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: the stated rate is measured and reported, and the three named files have tests.
 
 ### IP-6: Make the reply grader catch harmful replies
-- Status: done, not yet released (finding I-68)
+- Status: done in 2.6.0 (finding I-68)
 - Source: docs/review/05-enhancement-plan.md, item E5
 - Priority: medium
 - Run with: Claude Opus 5.6 in the Lembas repo
@@ -145,7 +145,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: both harmful replies are tests that fail grading, and CI's two grading commands still exit 0.
 
 ### IP-7: Close the test gaps found by the audit
-- Status: done, not yet released
+- Status: done in 2.6.0
 - Source: docs/review/05-enhancement-plan.md, item E1 to E7
 - Priority: medium
 - Run with: Claude Opus 5.6 in the Lembas repo
