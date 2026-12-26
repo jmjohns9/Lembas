@@ -10,7 +10,7 @@ Standard library only, Python 3.8 or later. Nothing is sent anywhere.
 |---|---|---|
 | Logs, test runs, build and install output | First and last lines, every distinct error with its stack trace and 3 lines of context, every distinct warning, counts for repeats, and the most common line patterns with counts | 1,000 to 1,500 tokens |
 | JSON and JSONL | The structure with `jq` paths, every field with its type, how often it's present, its value range or top values, the first item, and every item that looks like a failure (an `error` field, a `status` of failed, a 4xx or 5xx code, an error line in a `log`, `message` or `msg` field, or a Kubernetes `reason` such as `CrashLoopBackOff`), also when it is inside a nested list or an object keyed by name, one of each kind before any repeats, with its identifying and error fields first | 500 to 1,500 tokens |
-| CSV and TSV | Row and column counts, a profile per column (type, nulls, distinct values, min, max, mean, median and exact sum), rows with the wrong number of fields, a value that is 5× or more the next largest, and the first and last rows | 300 to 650 tokens |
+| CSV and TSV | Row and column counts, a profile per column (type, nulls, distinct values, min, max, mean, median and exact sum), rows with the wrong number of fields, a value that is 5× or more the next largest, text cells in a numeric column, a last value that looks cut off, and the first and last rows | 300 to 650 tokens |
 
 Every summary starts with one line that says it is a summary, gives the original's size, and names the file holding the full original. Lines marked `L123` are line numbers in the original, so Claude can `sed -n '120,140p'` or `grep -n` it for anything the summary leaves out.
 

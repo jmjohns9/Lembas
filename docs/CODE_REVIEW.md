@@ -415,12 +415,9 @@ Found after the second review and fixed, with its tests in the same file:
 | I-67 | High | `ithildin.py` extractors and `render_find` | Word headers, footers and comments, slide notes, chart labels, SmartArt, PDF pages without text and removed running lines are left out silently, and a straight apostrophe does not match a curly one, so a search says "0 hits". |
 | I-68 | Medium | `grade.py:27` | A reply that names every required fact while telling the reader to skip it ("Skip pg_dump") passes, and word budgets are never checked. Line number refers to 2.5.0. Tests are in `tests/test_scripts.py`. |
 | I-69 | Low | `squeeze.py:156` | Source code with no file name is often taken for a log and summarised, because it repeats a few line patterns. The 40,000-token limit on "code passes through unchanged" is not in SQUEEZE.md or the hook. Line number refers to 2.5.0. |
+| I-70 | Medium | `squeeze.py:946` | One cell that is not a number (`ERR`, `12.5O`) turns a numeric CSV column into text: its totals disappear and the cell is not mentioned. Line number refers to 2.5.0. Tests for I-70 and I-71 are in `tests/test_fidelity.py`. |
+| I-71 | Medium | `squeeze.py:1222` | JSON, a CSV or a stack trace that is cut off in the middle is summarised without saying so. Line number refers to 2.5.0. |
 
 Not done: PowerPoint speaker notes are not read. Since I-67 the map says so.
 
-Known gaps in `squeeze.py`, each with a test marked `expectedFailure` in `tests/test_fidelity.py`:
-
-- Text in a numeric CSV column (`12.5O`, `ERR`) is left out of the totals and not mentioned.
-- A CSV cut off inside its last number is not noticed, and the shortened number is added up.
-- A JSON file cut off in the middle is shown as plain text, without saying that it does not parse.
-- A log cut off inside a stack trace shows the error, but does not say that the trace is incomplete.
+Known gap in `squeeze.py`, with a test marked `expectedFailure` in `tests/test_fidelity.py`: a CSV cut off inside its last value is noticed only when the column's values have a fixed length or number of decimals. Otherwise the shortened value looks like any other and is added up. The missing line break at the end is not proof, because many programs leave it out.

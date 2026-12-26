@@ -175,8 +175,10 @@ def detect(text, name=None, parsed=None):
             if parsed is not None:
                 parsed["json"] = obj
             return "json"
-        except (ValueError, RecursionError):      # not JSON, or nested too deeply to parse
-            pass
+        except (ValueError, RecursionError) as exc:      # not JSON, or nested too deeply to parse
+            # A log can start with a bracket too, but then the parser gives up within the first few characters.
+            if parsed is not None and isinstance(exc, json.JSONDecodeError) and exc.pos > 200 and exc.msg != "Extra data":
+                parsed["fault"] = _json_fault(stripped, exc)
     lines = text.split("\n")
     head = [l for l in lines[:50] if l.strip()]
     if not head:
@@ -346,11 +348,24 @@ def clip_event(line, limit=MAX_LINE):
     return f"{line[:head]}…[{start - head} chars]…{line[start:end]}{tail}"
 
 
+def _trace_cut(lines):
+    """True when the log stops inside a stack trace: a Python traceback without the exception that ends it,
+    or a Java or JavaScript frame without its closing bracket."""
+    k = len(lines) - 1
+    if k > 0 and re.match(r"\s+at\s", lines[k]) and ")" not in lines[k]:
+        # A whole JavaScript frame can do without brackets; a Java frame, known by the one before, cannot.
+        return "(" in lines[k] or bool(re.match(r"\s+at .*\((?:[\w$]+\.(?:java|kt|scala)\b|Native Method|Unknown Source)", lines[k - 1]))
+    while k >= 0 and lines[k][:1] in (" ", "\t"):
+        k -= 1
+    return k >= 0 and lines[k].endswith("Traceback (most recent call last):")
+
+
 def squeeze_log(text, budget):
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     n = len(lines)
+    cut = _trace_cut(lines)
     sev = [_severity(l) for l in lines]
     tpl = [template(l) for l in lines]
     tcount = Counter(tpl)
@@ -456,6 +471,8 @@ def squeeze_log(text, budget):
             prev = k
         if prev < n - 1:
             out.append(f"  … L{prev + 2}–L{n}: {n - prev - 1} lines collapsed")
+        if cut:
+            out.append("! The log stops inside a stack trace, so it looks cut off: the rest of that trace is missing")
         out.extend(extra)
 
         rest = Counter()
@@ -932,15 +949,34 @@ def _num_value(s):
     return float(s) if FLOAT_RE.match(s) else None
 
 
+MAX_NOT_NUMBERS = 0.1       # a column with a larger share of other cells is text
+
+
 def _num_values(cells):
-    """Every cell as a number, or None as soon as one is not. Each cell is parsed once."""
-    out = []
-    for v in cells:
+    """(every cell as a number, positions of those that are not), or (None, []) as soon as too many are not.
+    Each cell is parsed once."""
+    out, bad = [], []
+    most = len(cells) * MAX_NOT_NUMBERS
+    for i, v in enumerate(cells):
         x = _num_value(v)
         if x is None:
-            return None
-        out.append(x)
-    return out
+            bad.append(i)
+            if len(bad) > most:
+                return None, []
+        else:
+            out.append(x)
+    return out, bad
+
+
+def _not_numbers(cells):
+    """The line about cells, as (text, line number), that a numeric column's figures leave out."""
+    seen = {}
+    for v, ln in cells:
+        seen.setdefault(v, [ln, 0])[1] += 1
+    ex = [f"{_fmt(v, 30)} at L{ln}" if c == 1 else f"{_fmt(v, 30)}×{c}, first at L{ln}" for v, (ln, c) in list(seen.items())[:5]]
+    more = f"; {len(seen) - 5} more kinds" if len(seen) > 5 else ""
+    what = "1 cell is not a number and is" if len(cells) == 1 else f"{len(cells):,} cells are not numbers and are"
+    return f"{what} left out of these figures: {'; '.join(ex)}{more}"
 
 
 def _numfmt(x):
@@ -958,16 +994,23 @@ def _profile_column(vals, line_nos, str_len):
     p = [v for v, _ in present]
     if not p:
         return "empty", nulls, "all null", []
+    flags = []
     if all(INT_RE.match(v) for v in p):
         kind = "int"
         # Whole-number columns stay integers, so IDs and counts beyond 2**53 keep every digit.
         nums = [int(v) for v in p]
     else:
-        nums = _num_values(p)
-        kind = ("float" if nums is not None else "date" if all(DATE_RE.match(v) for v in p)
+        nums, bad = _num_values(p)
+        if bad:
+            flags.append(_not_numbers([present[i] for i in bad]))
+            left_out = set(bad)
+            present = [c for i, c in enumerate(present) if i not in left_out]
+            p = [v for v, _ in present]
+        if nums and all(INT_RE.match(v) for v in p):
+            nums = [int(v) for v in p]
+        kind = ("int" if nums and isinstance(nums[0], int) else "float" if nums is not None else "date" if all(DATE_RE.match(v) for v in p)
                 else "bool" if all(v.lower() in BOOL for v in p) else "text")
     distinct = Counter(p)
-    flags = []
     if kind in ("int", "float"):
         lo, hi = min(nums), max(nums)
         fmt = _numfmt
@@ -1013,6 +1056,24 @@ def _profile_column(vals, line_nos, str_len):
     return kind, nulls, summary, flags
 
 
+def _last_row_cut(data):
+    """True when the last cell of the last row is shorter than the form that all others in its column share:
+    the same length, or the same number of decimals. Values of varying form give no such sign."""
+    last = data[-1][-1].strip()
+    others = [r[-1].strip() for r in data[:-1] if len(r) == len(data[-1])]
+    if len(others) < 20 or not all(others):
+        return False
+    if not last:
+        return True
+    numbers = all(FLOAT_RE.match(v) for v in others)
+    if numbers and not FLOAT_RE.match(last):        # "ERR" is not the start of a number
+        return False
+    if len({len(v) for v in others}) == 1 and len(last) < len(others[0]):
+        return True
+    decimals = {len(v.partition(".")[2]) for v in others}
+    return numbers and len(decimals) == 1 and len(last.partition(".")[2]) < min(decimals)
+
+
 def squeeze_csv(text, budget):
     lines = text.split("\n")
     delim = _csv_shape(lines) or ","
@@ -1037,6 +1098,9 @@ def squeeze_csv(text, budget):
     data, data_ln = (rows[1:], line_nos[1:]) if has_header else (rows, line_nos)
     ncol = len(header)
     ragged = [(ln, len(r)) for r, ln in zip(data, data_ln) if len(r) != ncol]
+
+    # Many programs leave out the last line break, so that alone does not show that a file was cut off.
+    cut = not text.endswith("\n") and data and len(data[-1]) == ncol and _last_row_cut(data)
 
     profiles = []
     for c, name in enumerate(header):
@@ -1064,6 +1128,9 @@ def squeeze_csv(text, budget):
         if ragged:
             ex = ", ".join(f"L{ln} has {k} fields" for ln, k in ragged[:5])
             out.append(f"! {len(ragged)} rows have the wrong number of fields (expected {ncol}): {ex}")
+        if cut:
+            out.append(f"! L{data_ln[-1]} looks cut off: its last value lacks characters that all others in the column have. "
+                       "The figures above include it, and rows after it may be missing")
         out.append("first rows:")
         if has_header:
             out.append(row_text(rows[0], line_nos[0]))
@@ -1082,6 +1149,17 @@ def squeeze_csv(text, budget):
         if est_tokens(body) <= budget:
             break
     return body, f"{len(data):,} rows × {ncol} columns"
+
+
+def _json_fault(text, exc):
+    """What to say about text that starts as JSON but does not parse."""
+    text = text.rstrip()
+    line = text.count("\n", 0, exc.pos) + 1
+    stops = exc.pos >= len(text) or exc.msg.startswith("Unterminated string") or text[-1:] not in ("]", "}")
+    if stops and text.lstrip()[:1] in ("{", "[") and exc.msg != "Extra data":
+        return f"! This is JSON that looks cut off: it stops in the middle, at L{text.count(chr(10)) + 1}. Anything after that is missing"
+    hint = " (for one JSON value per line, use --type jsonl)" if exc.msg == "Extra data" and exc.colno == 1 else ""
+    return f"! This is not valid JSON: {exc.msg} at L{line}, column {exc.colno}{hint}"
 
 
 # --------------------------------------------------------------------------- generic text
@@ -1274,9 +1352,14 @@ def squeeze(text, name=None, kind="auto", budget=DEFAULT_BUDGET, threshold=DEFAU
         info["error"] = repr(exc)
         try:
             body, facts = squeeze_text(text, budget)
+            if kind == "json" and isinstance(exc, json.JSONDecodeError):
+                parsed["fault"] = _json_fault(text, exc)
             kind = "text"
         except Exception:
             return None, info
+    if kind == "text" and "fault" in parsed:
+        body = parsed["fault"] + "\n" + body
+
     def with_header(path):
         if path is None:
             where = "Full original: not kept (LEMBAS_SQUEEZE_KEEP_HOURS=0); re-run the command and narrow it with grep or sed"

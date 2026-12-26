@@ -128,14 +128,27 @@ class Data(unittest.TestCase):
             text, line = self.rows(seed, "98765.00")
             self.assertRegex(summary(text, "sales.csv"), rf"\bL{line}\b")
 
-    # Gap: a column is called numeric when nearly all of its cells are, and the cells that are not
-    # numbers are left out of the totals without a word.
-    @unittest.expectedFailure
     def test_text_in_a_numeric_csv_column(self):
         for seed, bad in zip(SEEDS, ("12.5O", "ERR", "see note", "?")):
             text, line = self.rows(seed, bad)
             view = summary(text, "sales.csv")
-            self.assertTrue(bad in view or re.search(rf"\bL{line}\b", view), view)
+            self.assertIn(f'! 1 cell is not a number and is left out of these figures: "{bad}" at L{line}', view)
+            total = sum(int(r.split(",")[2].replace(".", "")) for r in text.split("\n")[1:-1] if bad not in r)
+            self.assertIn(f"sum {total / 100:,.2f}", view)      # the column keeps its totals
+
+    def test_repeated_text_in_a_numeric_column_is_counted(self):
+        cells = [str(i) for i in range(1, 1001)]
+        cells[99:900:100] = ["ERR"] * 9
+        cells[500] = "n.b."
+        view = summary("id,qty\n" + "".join(f"k{i},{c}\n" for i, c in enumerate(cells * 3)), "a.csv")
+        self.assertIn("qty (int)", view)
+        self.assertIn('! 30 cells are not numbers and are left out of these figures: "ERR"×27, first at L101; "n.b."×3, first at L502', view)
+
+    def test_a_column_of_text_with_some_numbers_stays_text(self):
+        rows = "".join(f"{i},{i if i % 5 else 'A' + str(i)}\n" for i in range(3000))      # 20% are not numbers
+        view = summary("id,code\n" + rows, "a.csv")
+        self.assertIn("code (text)", view)
+        self.assertNotIn("not numbers", view)
 
 
 class CutOff(unittest.TestCase):
@@ -162,23 +175,62 @@ class CutOff(unittest.TestCase):
         text = "\n".join(json.dumps({"id": i, "status": "ok"}) for i in range(LINES))[:-9]
         self.assertIn("_unparsed_line", summary(text, "a.jsonl"))
 
-    # Gap: the last row "2999,N,1" has every field, so it is shown and added up as a normal row. That the
-    # file has no final line break is the only sign, and it is not mentioned.
-    @unittest.expectedFailure
     def test_csv_cut_in_a_number(self):
-        text = self.table()[:-6]
-        self.assertTrue(text.endswith(f"{LINES - 1},N,1"), text[-20:])
-        self.assertRegex(summary(text, "a.csv"), CUT)
+        for cut in (6, 5, 4, 3, 2):         # "1", "12", "128", "128." and "128.5" of "128.55"
+            self.assertRegex(summary(self.table()[:-cut], "a.csv"), rf"L{LINES + 1} .*cut off", cut)
 
-    # Gap: JSON that does not parse is shown as plain text, without saying that it is broken.
+    def test_csv_cut_in_a_date_or_before_the_last_value(self):
+        text = "id,day\n" + "".join(f"{i},2026-01-{i % 28 + 1:02d}\n" for i in range(LINES))
+        for cut in (2, 5, 11):
+            self.assertRegex(summary(text[:-cut], "a.csv"), rf"L{LINES + 1} .*cut off", cut)
+
+    def test_a_whole_csv_without_a_final_line_break_is_not_called_cut_off(self):
+        mixed = "id,v\n" + "".join(f"{i},{i * 7 % 1000}\n" for i in range(LINES)) + "3000,4"
+        for text in (self.table()[:-1], self.table() + "3000,N,1\n", mixed, self.table() + "3000,N,ERR"):
+            self.assertNotRegex(summary(text, "a.csv"), CUT)
+
+    # Gap: where the values have no fixed form, a shortened one looks like any other: "2999,99" of
+    # "2999,993". The missing line break is not proof, because many programs leave it out.
     @unittest.expectedFailure
+    def test_csv_cut_in_a_number_of_varying_length(self):
+        text = "id,v\n" + "".join(f"{i},{i * 7 % 1000}\n" for i in range(LINES))
+        self.assertRegex(summary(text[:-2], "a.csv"), CUT)
+
     def test_json_cut_in_an_object(self):
-        self.assertRegex(summary(self.records()[:-9], "a.json"), CUT)
+        for cut in (1, 2, 9, 20):
+            self.assertRegex(summary(self.records()[:-cut], "a.json"), CUT)
+        big = json.dumps([{"id": i, "status": "ok"} for i in range(9000)])      # piped: no name to go by
+        self.assertRegex(summary(big[:-9]), CUT)
 
-    # Gap: the error is shown, but not that its stack trace stops before the exception.
-    @unittest.expectedFailure
+    def test_broken_json_names_the_place(self):
+        text = json.dumps([{"id": i, "status": "ok"} for i in range(LINES)], indent=1).replace('"id": 1500,', '"id": 1500')
+        view = summary(text, "a.json")
+        self.assertRegex(view, r"not valid JSON: .* at L6004\b")
+        self.assertNotIn("cut off", view)
+
+    def test_other_text_in_a_json_file_is_not_called_cut_off(self):
+        page = "<html>\n" + "<p>Service unavailable, try again later</p>\n" * 300
+        for text in (page, self.records() + "\nDone in 3 s\n"):
+            view = summary(text, "a.json")
+            self.assertIn("not valid JSON", view)
+            self.assertNotRegex(view, "cut off")
+
+    def test_a_log_that_starts_with_a_bracket_is_not_called_broken_json(self):
+        rnd = random.Random(2)
+        for start in ("[INFO] ", "[2026-01-01 00:00:00] ", "{main} "):
+            self.assertNotIn("JSON", summary("\n".join(start + chatter(rnd) for _ in range(9000))), start)
+
     def test_log_cut_in_a_traceback(self):
-        self.assertRegex(summary(self.log() + "    x = y[", "a.log"), CUT)
+        for rest in ("", "    x = y[", '    x = y[0]\n  File "b.py", li'):
+            self.assertRegex(summary(self.log() + rest, "a.log"), r"stack trace.*cut off", rest)
+        java = self.log().split("Traceback")[0] + "java.lang.IllegalStateException: no\n\tat com.acme.Pay.run(Pay.java:7)\n\tat com.acme.Pa"
+        self.assertRegex(summary(java, "a.log"), r"stack trace.*cut off")
+        self.assertNotRegex(summary(java + "y.main(Pay.java:3)", "a.log"), CUT)
+
+    def test_a_whole_node_stack_trace_is_not_called_cut_off(self):
+        node = self.log().split("Traceback")[0] + "Error: no\n    at pay (/srv/pay.js:7:3)\n    at node:internal/main/run:36:49"
+        self.assertNotRegex(summary(node, "a.log"), CUT)
+        self.assertRegex(summary(node[: node.index(".js")], "a.log"), r"stack trace.*cut off")
 
 
 def find(path, term):
