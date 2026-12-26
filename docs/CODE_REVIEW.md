@@ -417,3 +417,10 @@ Found after the second review and fixed, with its tests in the same file:
 | I-69 | Low | `squeeze.py:156` | Source code with no file name is often taken for a log and summarised, because it repeats a few line patterns. The 40,000-token limit on "code passes through unchanged" is not in SQUEEZE.md or the hook. Line number refers to 2.5.0. |
 
 Not done: PowerPoint speaker notes are not read. Since I-67 the map says so.
+
+Known gaps in `squeeze.py`, each with a test marked `expectedFailure` in `tests/test_fidelity.py`:
+
+- Text in a numeric CSV column (`12.5O`, `ERR`) is left out of the totals and not mentioned.
+- A CSV cut off inside its last number is not noticed, and the shortened number is added up.
+- A JSON file cut off in the middle is shown as plain text, without saying that it does not parse.
+- A log cut off inside a stack trace shows the error, but does not say that the trace is incomplete.

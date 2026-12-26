@@ -145,7 +145,7 @@ Rules: write a failing unittest first and show it failing. Change as little as p
 - Done when: both harmful replies are tests that fail grading, and CI's two grading commands still exit 0.
 
 ### IP-7: Close the test gaps found by the audit
-- Status: open
+- Status: done, not yet released
 - Source: docs/review/05-enhancement-plan.md, item E1 to E7
 - Priority: medium
 - Run with: Claude Opus 5.6 in the Lembas repo
