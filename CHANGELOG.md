@@ -5,11 +5,13 @@ All notable changes to Lembas are listed here. Versions follow [Semantic Version
 ## [Unreleased]
 
 ### Fixed
+- **A few text cells hid a CSV column's totals.** One `ERR` or `12.5O` in a numeric column turned the whole column into text, with no totals and no mention of the cell. If at most 10% of the cells are not numbers, the column now keeps its figures, and the summary lists the cells that were left out, with line numbers (I-70).
+- **Input that was cut off was not reported.** A summary now says when a JSON file does not parse, and where; when a log stops inside a Python, Java or JavaScript stack trace; and when the last value of a CSV is shorter than the fixed form of its column, such as `128.5` where all others have two decimals. A CSV cut off in a value of varying length still looks whole (I-71).
 - **Source code summarised as a log.** Code piped to `squeeze.py`, or shown by a command in the hook, was often taken for a log: 21% of a sample of Python files and 28% of C headers. Now it is 1% and 2%; on files not used to tune the rule it went from 20% to 4% for Python and 36% to 9% for Ruby. The hook also goes by the file extension when the command is only `cat FILE`. Compiler, test and stack trace output that quotes code is still summarised. YAML from other commands can still be taken for a log (I-69).
 - **The reply grader passed harmful replies.** `scripts/grade.py` only looked for required words, so "Skip pg_dump ... no BEGIN needed" passed every check. An eval can now list harmful advice in `must_not_contain`, and a reply that gives it fails, unless the clause warns against it. The production table and P0420 prompts have such lists. It is still a phrase check: it misses unusual wordings (I-68).
 
 ### Added
-- `tests/test_fidelity.py` hides one failure in realistic output (Go, Jest, TAP, Maven, stack traces, JSON, CSV, Word, PDF) and checks that the reader learns of it. Four known gaps in `squeeze.py` are recorded there as expected failures and listed in [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md#second-review).
+- `tests/test_fidelity.py` hides one failure in realistic output (Go, Jest, TAP, Maven, stack traces, JSON, CSV, Word, PDF) and checks that the reader learns of it. One known gap in `squeeze.py` is recorded there as an expected failure.
 - `scripts/grade.py` warns when a Lembas reply has more prose words than its budget in `SKILL.md`. Five of the saved 2.0 replies do. Safety prompts are exempt.
 
 ### Changed
