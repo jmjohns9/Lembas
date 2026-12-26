@@ -4,6 +4,10 @@ All notable changes to Lembas are listed here. Versions follow [Semantic Version
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-26
+
+`squeeze.py` leaves source code alone more often, and says when a CSV holds bad cells or the input was cut off. The I-numbers are explained in [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md#second-review). The skill instructions and Ithildin are unchanged.
+
 ### Fixed
 - **A few text cells hid a CSV column's totals.** One `ERR` or `12.5O` in a numeric column turned the whole column into text, with no totals and no mention of the cell. If at most 10% of the cells are not numbers, the column now keeps its figures, and the summary lists the cells that were left out, with line numbers (I-70).
 - **Input that was cut off was not reported.** A summary now says when a JSON file does not parse, and where; when a log stops inside a Python, Java or JavaScript stack trace; and when the last value of a CSV is shorter than the fixed form of its column, such as `128.5` where all others have two decimals. A CSV cut off in a value of varying length still looks whole (I-71).
@@ -220,6 +224,7 @@ Average reduction 58.1% on 5 prompts.
 ### Added
 - First draft: answer first, cut ceremony, shortest complete answer, prose over formatting, plain language, exact payload, keep negations, writing-task exemption, relax rules and a pre-send check.
 
+[2.6.0]: https://github.com/jmjohns9/lembas/releases/tag/v2.6.0
 [2.5.0]: https://github.com/jmjohns9/lembas/releases/tag/v2.5.0
 [2.4.0]: https://github.com/jmjohns9/lembas/tree/230a7bc2592512fcf10e620cf9289c91e38342bc
 [2.3.0]: https://github.com/jmjohns9/lembas/releases/tag/v2.3.0

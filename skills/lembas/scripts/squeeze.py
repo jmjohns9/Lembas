@@ -1061,11 +1061,16 @@ def _last_row_cut(data):
     the same length, or the same number of decimals. Values of varying form give no such sign."""
     last = data[-1][-1].strip()
     others = [r[-1].strip() for r in data[:-1] if len(r) == len(data[-1])]
-    if len(others) < 20 or not all(others):
-        return False
     if not last:
-        return True
-    numbers = all(FLOAT_RE.match(v) for v in others)
+        return len(others) >= 20 and all(others)
+    others = [v for v in others if v.lower() not in NULLS]
+    if len(others) < 20:
+        return False
+    # A few cells that are not numbers do not hide the form of the rest, just as in the column's figures.
+    nums = [v for v in others if FLOAT_RE.match(v)]
+    numbers = len(others) - len(nums) <= len(others) * MAX_NOT_NUMBERS
+    if numbers:
+        others = nums
     if numbers and not FLOAT_RE.match(last):        # "ERR" is not the start of a number
         return False
     if len({len(v) for v in others}) == 1 and len(last) < len(others[0]):
@@ -1129,7 +1134,7 @@ def squeeze_csv(text, budget):
             ex = ", ".join(f"L{ln} has {k} fields" for ln, k in ragged[:5])
             out.append(f"! {len(ragged)} rows have the wrong number of fields (expected {ncol}): {ex}")
         if cut:
-            out.append(f"! L{data_ln[-1]} looks cut off: its last value lacks characters that all others in the column have. "
+            out.append(f"! L{data_ln[-1]} looks cut off: its last value lacks characters that the others in the column have. "
                        "The figures above include it, and rows after it may be missing")
         out.append("first rows:")
         if has_header:

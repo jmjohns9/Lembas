@@ -179,6 +179,15 @@ class CutOff(unittest.TestCase):
         for cut in (6, 5, 4, 3, 2):         # "1", "12", "128", "128." and "128.5" of "128.55"
             self.assertRegex(summary(self.table()[:-cut], "a.csv"), rf"L{LINES + 1} .*cut off", cut)
 
+    def test_csv_cut_in_a_number_after_a_bad_or_empty_cell(self):
+        rows = self.table()[:-5].split("\n")
+        for cell in ("ERR", ""):
+            text = "\n".join(rows[:1500] + [f"1499,N,{cell}"] + rows[1501:])
+            self.assertRegex(summary(text, "a.csv"), rf"L{LINES + 1} .*cut off", cell)
+            whole = "\n".join(rows[:1500] + [f"1499,N,{cell}"] + rows[1501:-1])
+            self.assertNotRegex(summary(whole, "a.csv"), CUT)
+            self.assertNotRegex(summary(whole + "\n3000,N," + cell, "a.csv"), CUT)
+
     def test_csv_cut_in_a_date_or_before_the_last_value(self):
         text = "id,day\n" + "".join(f"{i},2026-01-{i % 28 + 1:02d}\n" for i in range(LINES))
         for cut in (2, 5, 11):
